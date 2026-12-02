@@ -31,16 +31,7 @@ filegroup(
     ),
 )
 
-# Reproduces the known-good local recipe (NOT the x64-linux-release vcpkg
-# triplet from BUILD.md — that overlay produced an unstable cdt-cc that crashed
-# compiling the wasm libc; the default triplet + Debug works). vcpkg pulls
-# llvm/protobuf/zpp-bits/magic-enum, so this needs the network.
-#   cmake -G Ninja -DENABLE_CCACHE=ON -DENABLE_DISTCC=OFF -DENABLE_TESTS=ON \
-#     -DCMAKE_TOOLCHAIN_FILE=$PWD/vcpkg/.../vcpkg.cmake \
-#     -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCMAKE_BUILD_TYPE=Debug \
-#     -DCMAKE_C_COMPILER=/usr/bin/clang-18 -DCMAKE_CXX_COMPILER=/usr/bin/clang++-18 \
-#     -DCMAKE_PARALLEL_LEVEL=$(nproc) -S . -B build/debug
-#   cmake --build build/debug --target all
+# Use system Clang 23 and LLVM while vcpkg supplies the other host dependencies.
 cmake_workspace_build(
     name = "build",
     # CMAKE_BUILD_TYPE is injected from $WIRE_BUILD_TYPE (default Debug).
@@ -55,9 +46,14 @@ cmake_workspace_build(
             "wire-sysio/build/$$BUILD_TYPE_LC/compile_commands.json",
         ],
     },
-    # clang-18 is pinned centrally by cmake_workspace_build (both the
-    # CC/CXX env and the -DCMAKE_C[XX]_COMPILER cache entries — vcpkg needs both).
+    # Override both the workspace macro's host compiler and vcpkg's environment.
+    env = {
+        "CC": "clang-23",
+        "CXX": "clang++-23",
+    },
     cache_entries = {
+        "CMAKE_C_COMPILER": "$$CC",
+        "CMAKE_CXX_COMPILER": "$$CXX",
         "ENABLE_CCACHE": "ON",
         "ENABLE_DISTCC": "OFF",
         "ENABLE_TESTS": "ON",

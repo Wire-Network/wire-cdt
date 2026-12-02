@@ -11,9 +11,6 @@ RUN apt-get install -y \
 RUN add-apt-repository ppa:deadsnakes/ppa -y
 RUN apt-get update
 
-RUN wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc && \
-    add-apt-repository "deb http://apt.llvm.org/noble/ llvm-toolchain-noble-18 main"
-
 RUN apt-get update && apt-get upgrade -y && \
     apt-get install -y build-essential      \
     cmake                \
@@ -43,14 +40,15 @@ RUN apt-get update && apt-get upgrade -y && \
     ccache               \
     gcc-10               \
     g++-10               \
-    clang-18             \
-    clang++-18           \
-    clang-tools-18       \
-    clang-tidy           \
     rpm                  \
     autoconf automake libtool
-RUN mkdir -p /opt/llvm && chmod 777 /opt/llvm
 
-ENV CC=/usr/bin/clang-18
-ENV CXX=/usr/bin/clang++-18
+RUN wget -qO /usr/share/keyrings/apt-llvm.asc https://apt.llvm.org/llvm-snapshot.gpg.key && \
+    echo "deb [signed-by=/usr/share/keyrings/apt-llvm.asc] https://apt.llvm.org/noble/ llvm-toolchain-noble-23 main" > /etc/apt/sources.list.d/apt-llvm.list && \
+    apt-get update && \
+    apt-get install -y -t llvm-toolchain-noble-23 \
+        clang-23 llvm-23-dev libclang-23-dev libclang-rt-23-dev lld-23 patchelf
+
+ENV CC=/usr/bin/clang-23
+ENV CXX=/usr/bin/clang++-23
 ENV CMAKE_MAKE_PROGRAM=/usr/bin/ninja

@@ -233,8 +233,7 @@ namespace sysio { namespace cdt {
       }
 
       void add_tuple(const clang::QualType& type) {
-         auto pt = llvm::dyn_cast<clang::ElaboratedType>(type.getTypePtr());
-         auto tst = llvm::dyn_cast<clang::TemplateSpecializationType>((pt) ? pt->desugar().getTypePtr() : type.getTypePtr());
+         auto tst = llvm::dyn_cast<clang::TemplateSpecializationType>(type.getTypePtr());
          if (!tst) {
             CDT_INTERNAL_ERROR("template specialization failure");
          }
@@ -686,8 +685,7 @@ namespace sysio { namespace cdt {
 
       void add_variant( const clang::QualType& t ) {
          abi_variant var;
-         auto pt = llvm::dyn_cast<clang::ElaboratedType>(t.getTypePtr());
-         auto tst = llvm::dyn_cast<clang::TemplateSpecializationType>((pt) ? pt->desugar().getTypePtr() : t.getTypePtr());
+         auto tst = llvm::dyn_cast<clang::TemplateSpecializationType>(t.getTypePtr());
          var.name = get_type(t);
          for (int i=0; i < tst->template_arguments().size(); ++i) {
             var.types.push_back(get_template_argument_as_string( t, i ));
@@ -863,8 +861,7 @@ namespace sysio { namespace cdt {
          abi_typedef abidef;
          std::string ret = "B_";
          bool gottype = false;
-         auto pt = llvm::dyn_cast<clang::ElaboratedType>(type.getTypePtr());
-         if(auto tst = llvm::dyn_cast<clang::TemplateSpecializationType>(pt ? pt->desugar().getTypePtr() : type.getTypePtr())){
+         if(auto tst = llvm::dyn_cast<clang::TemplateSpecializationType>(type.getTypePtr())){
             if(auto rt = llvm::dyn_cast<clang::RecordType>(tst->desugar())){
                if(auto * decl = rt->getDecl()){
                   std::string tname = decl->getName().str();
@@ -912,9 +909,7 @@ namespace sysio { namespace cdt {
             // Handle C++ enums (both scoped `enum class` and unscoped `enum`)
             // by creating an enum_def with member names and values.
             if (type.getTypePtr()->isEnumeralType()) {
-               // Use canonical type for the cast — the non-canonical pointer may be
-               // wrapped in ElaboratedType (common in LLVM 18), which would cause
-               // dyn_cast<EnumType> to return null even though isEnumeralType() is true.
+               // isEnumeralType() recognizes aliases. Use the canonical type to get the declaration.
                const clang::EnumType* ET = llvm::dyn_cast<clang::EnumType>(type.getCanonicalType().getTypePtr());
                if (ET) {
                   const clang::EnumDecl* ED = ET->getDecl();
