@@ -9,6 +9,7 @@
           "codegen error.*bool setrelimit",
           "codegen error.*bool bcpara",
           "codegen error.*bool setpriv",
+          "codegen error.*bool delacct",
           "codegen error.*bool kvset",
           "codegen error.*bool kverase",
           "codegen error.*bool kvidxstore",

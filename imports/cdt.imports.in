@@ -28,6 +28,7 @@ check_permission_authorization
 check_transaction_authorization
 current_receiver
 current_time
+delete_account
 expiration
 get_action
 get_active_producers
