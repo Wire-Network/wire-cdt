@@ -53,7 +53,7 @@ intrinsic_macro(get_blockchain_parameters_packed) \
 intrinsic_macro(set_blockchain_parameters_packed) \
 intrinsic_macro(is_privileged) \
 intrinsic_macro(set_privileged) \
-intrinsic_macro(delete_account) \
+intrinsic_macro(retire_account) \
 intrinsic_macro(is_feature_activated) \
 intrinsic_macro(preactivate_feature) \
 intrinsic_macro(get_active_producers) \

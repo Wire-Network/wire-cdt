@@ -7,7 +7,7 @@ set_proposed_producers_ex : yes
 set_blockchain_parameters_packed : yes
 set_parameters_packed : yes
 set_privileged  : yes
-delete_account : yes
+retire_account : yes
 */
 
 #include <sysio/sysio.hpp>
@@ -89,8 +89,8 @@ public:
       return true;
    }
    ACTION_TYPE
-   bool delacct() {
-      delete_account("alice"_n, "sysio"_n);
+   bool retacct() {
+      retire_account("alice"_n, "sysio"_n);
       return true;
    }
 // KV write operations must be rejected in read-only actions

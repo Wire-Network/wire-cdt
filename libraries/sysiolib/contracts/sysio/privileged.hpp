@@ -22,7 +22,7 @@ namespace sysio {
          void set_privileged( uint64_t account, bool is_priv );
 
          __attribute__((sysio_wasm_import))
-         int64_t delete_account( uint64_t account, uint64_t payer );
+         int64_t retire_account( uint64_t account, uint64_t payer );
 
          __attribute__((sysio_wasm_import))
          void set_blockchain_parameters_packed( char* data, uint32_t datalen );
@@ -268,7 +268,7 @@ namespace sysio {
    }
 
    /**
-    *  Delete an account, freeing as much of its state as the chain can
+    *  Retire an account, freeing as much of its state as the chain can
     *
     *  The account record stays, so the name can never be created again, and the account can never sign again.
     *  The first call removes the `owner` and `active` permissions and the code/ABI record, and moves the RAM of
@@ -287,8 +287,8 @@ namespace sysio {
     *  @param payer - account billed for the account record on the first call; not used by a later call
     *  @return the bytes still billed to the account; 0 once the account is fully released
     */
-   inline int64_t delete_account( name account, name payer ) {
-      return internal_use_do_not_use::delete_account( account.value, payer.value );
+   inline int64_t retire_account( name account, name payer ) {
+      return internal_use_do_not_use::retire_account( account.value, payer.value );
    }
 
    /**

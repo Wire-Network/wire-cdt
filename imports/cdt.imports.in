@@ -28,7 +28,6 @@ check_permission_authorization
 check_transaction_authorization
 current_receiver
 current_time
-delete_account
 expiration
 get_action
 get_active_producers
@@ -64,6 +63,7 @@ recover_key
 require_auth
 require_auth2
 require_recipient
+retire_account
 ripemd160
 send_inline
 set_action_return_value

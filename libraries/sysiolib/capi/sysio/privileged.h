@@ -84,7 +84,7 @@ __attribute__((sysio_wasm_import))
 void set_privileged( capi_name account, bool is_priv );
 
 /**
- * Delete an account, freeing as much of its state as the chain can
+ * Retire an account, freeing as much of its state as the chain can
  *
  * The account record stays, so the name can never be created again, and the account can never sign again.
  * The first call removes the `owner` and `active` permissions and the code/ABI record, and moves the RAM of
@@ -106,7 +106,7 @@ void set_privileged( capi_name account, bool is_priv );
  * @return the bytes still billed to the account; 0 once the account is fully released
  */
 __attribute__((sysio_wasm_import))
-int64_t delete_account( capi_name account, capi_name payer );
+int64_t retire_account( capi_name account, capi_name payer );
 
 /**
  * Set the blockchain parameters
