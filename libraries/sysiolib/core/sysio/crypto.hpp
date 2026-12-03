@@ -12,8 +12,10 @@
 #include <compare>
 #include <cstddef>
 #include <cstring>
+#include <functional>
 #include <memory>
 #include <optional>
+#include <string_view>
 
 namespace sysio {
 
@@ -117,7 +119,8 @@ namespace sysio {
     *  Extends `std::shared_ptr<std::array<uint8_t, Size>>` and keeps its interface. Equality and ordering look at the
     *  bytes, never the pointer: holders of the same bytes are equal wherever they were allocated, and non-null holders
     *  order by an unsigned byte comparison (`std::memcmp`), the order the chain gives the same values. A null holder
-    *  equals another null holder and orders before every non-null one.
+    *  equals another null holder and orders before every non-null one. `std::hash` hashes the bytes. Copies share the
+    *  bytes; deserializing into a holder gives it new storage.
     *
     *  The operators are hidden friends taking the base type. `std::variant`, `std::set` and `std::less` reach them by
     *  argument-dependent lookup, a comparison with a plain `std::shared_ptr` of the same array also goes by value,
@@ -153,10 +156,72 @@ namespace sysio {
       /// @endcond
    };
 
+} // namespace sysio
+
+namespace std {
+   /**
+    *  Hashes a sysio::shared_bytes by its bytes, consistent with its `==`
+    *
+    *  @tparam Size - Number of bytes held
+    */
+   template<std::size_t Size>
+   struct hash<sysio::shared_bytes<Size>> {
+      /// Hash of the held bytes, or 0 for a null holder
+      size_t operator()( const sysio::shared_bytes<Size>& bytes ) const noexcept {
+         if ( !bytes ) return 0;
+         return hash<string_view>{}( string_view( reinterpret_cast<const char*>( bytes->data() ), Size ) );
+      }
+   };
+} // namespace std
+
+namespace sysio {
+
    /// @cond IMPLEMENTATIONS
 
    /**
-    *  Serialize a sysio::shared_bytes into a stream: a presence flag, then the bytes when present
+    *  Serialize a shared byte array into a stream: a presence flag, then the bytes when present
+    *
+    *  @param ds - The stream to write
+    *  @param bytes - The value to serialize
+    *  @tparam DataStream - Type of datastream buffer
+    *  @tparam Size - Number of bytes held
+    *  @return DataStream& - Reference to the datastream
+    */
+   template<typename DataStream, std::size_t Size>
+   inline DataStream& operator<<(DataStream& ds, const std::shared_ptr<std::array<uint8_t, Size>>& bytes) {
+      ds << !!bytes;
+      if (!!bytes) ds << *bytes;
+      return ds;
+   }
+
+   /**
+    *  Deserialize a shared byte array from a stream
+    *
+    *  A present payload is read into newly allocated storage, so copies that shared the previous storage keep their
+    *  bytes.
+    *
+    *  @param ds - The stream to read
+    *  @param bytes - The destination for deserialized value
+    *  @tparam DataStream - Type of datastream buffer
+    *  @tparam Size - Number of bytes held
+    *  @return DataStream& - Reference to the datastream
+    */
+   template<typename DataStream, std::size_t Size>
+   inline DataStream& operator>>(DataStream& ds, std::shared_ptr<std::array<uint8_t, Size>>& bytes) {
+      bool b;
+      ds >> b;
+      if (b) {
+         bytes = std::make_shared<std::array<uint8_t, Size>>();
+         ds >> *bytes;
+      } else {
+         bytes = nullptr;
+      }
+      return ds;
+   }
+
+   /**
+    *  Serialize a sysio::shared_bytes: forwards to the `std::shared_ptr` overload, which the generic class serializer
+    *  would otherwise outrank
     *
     *  @param ds - The stream to write
     *  @param bytes - The value to serialize
@@ -166,15 +231,12 @@ namespace sysio {
     */
    template<typename DataStream, std::size_t Size>
    inline DataStream& operator<<(DataStream& ds, const sysio::shared_bytes<Size>& bytes) {
-      ds << !!bytes;
-      if (!!bytes) ds << *bytes;
-      return ds;
+      return ds << static_cast<const typename sysio::shared_bytes<Size>::base_type&>(bytes);
    }
 
    /**
-    *  Deserialize a sysio::shared_bytes from a stream
-    *
-    *  Allocates the storage when `bytes` is null.
+    *  Deserialize a sysio::shared_bytes: forwards to the `std::shared_ptr` overload, which the generic class
+    *  deserializer would otherwise outrank
     *
     *  @param ds - The stream to read
     *  @param bytes - The destination for deserialized value
@@ -184,15 +246,7 @@ namespace sysio {
     */
    template<typename DataStream, std::size_t Size>
    inline DataStream& operator>>(DataStream& ds, sysio::shared_bytes<Size>& bytes) {
-      bool b;
-      ds >> b;
-      if (b) {
-         if (!bytes) bytes = std::make_shared<typename sysio::shared_bytes<Size>::element_type>();
-         ds >> *bytes;
-      } else {
-         bytes = nullptr;
-      }
-      return ds;
+      return ds >> static_cast<typename sysio::shared_bytes<Size>::base_type&>(bytes);
    }
 
    /// @endcond
