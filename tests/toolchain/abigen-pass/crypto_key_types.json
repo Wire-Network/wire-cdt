@@ -1,0 +1,9 @@
+{
+   "tests" : [
+      {
+         "expected" : {
+            "abi-file" : "crypto_key_types.abi"
+         }
+      }
+   ]
+}

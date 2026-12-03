@@ -9,6 +9,9 @@
 #include "serialize.hpp"
 
 #include <array>
+#include <compare>
+#include <cstddef>
+#include <cstring>
 #include <memory>
 #include <optional>
 
@@ -109,57 +112,99 @@ namespace sysio {
    using ed_public_key = std::array<uint8_t, 32>;
 
    /**
-    * SYSIO BLS public key data
+    *  Shared, nullable storage for `Size` bytes that compares by value
     *
-    * Representation of a BLS public key
+    *  Extends `std::shared_ptr<std::array<uint8_t, Size>>` and keeps its interface. Equality and ordering look at the
+    *  bytes, never the pointer: holders of the same bytes are equal wherever they were allocated, and non-null holders
+    *  order by an unsigned byte comparison (`std::memcmp`), the order the chain gives the same values. A null holder
+    *  equals another null holder and orders before every non-null one.
     *
-    * @ingroup public_key
+    *  The operators are hidden friends taking the base type. `std::variant`, `std::set` and `std::less` reach them by
+    *  argument-dependent lookup, a comparison with a plain `std::shared_ptr` of the same array also goes by value,
+    *  and a comparison with `nullptr` stays the standard null test.
+    *
+    *  @tparam Size - Number of bytes held
     */
-   using bls_public_key = std::shared_ptr<std::array<uint8_t, 96>>;
+   template<std::size_t Size>
+   struct shared_bytes : std::shared_ptr<std::array<uint8_t, Size>> {
+      /// The `std::shared_ptr` this extends
+      using base_type = std::shared_ptr<std::array<uint8_t, Size>>;
+
+      using base_type::base_type;
+
+      /// Constructs a null holder
+      shared_bytes() noexcept = default;
+
+      /// Shares the storage `ptr` owns, or holds null when `ptr` is null
+      shared_bytes( base_type ptr ) noexcept : base_type( std::move( ptr ) ) {}
+
+      /// @cond OPERATORS
+
+      friend bool operator==( const base_type& a, const base_type& b ) {
+         if ( !a || !b ) return !a && !b;
+         return *a == *b;
+      }
+
+      friend std::strong_ordering operator<=>( const base_type& a, const base_type& b ) {
+         if ( !a || !b ) return static_cast<bool>( a ) <=> static_cast<bool>( b );
+         return std::memcmp( a->data(), b->data(), Size ) <=> 0;
+      }
+
+      /// @endcond
+   };
 
    /// @cond IMPLEMENTATIONS
 
    /**
-    *  Serialize an sysio::bls_public_key_ptr into a stream
+    *  Serialize a sysio::shared_bytes into a stream: a presence flag, then the bytes when present
     *
-    *  @ingroup public_key
     *  @param ds - The stream to write
-    *  @param pubkey - The value to serialize
+    *  @param bytes - The value to serialize
     *  @tparam DataStream - Type of datastream buffer
+    *  @tparam Size - Number of bytes held
     *  @return DataStream& - Reference to the datastream
     */
-   template<typename DataStream>
-   inline DataStream& operator<<(DataStream& ds, const sysio::bls_public_key& pubkey) {
-      ds << !!pubkey;
-      if (!!pubkey) ds << *pubkey;
+   template<typename DataStream, std::size_t Size>
+   inline DataStream& operator<<(DataStream& ds, const sysio::shared_bytes<Size>& bytes) {
+      ds << !!bytes;
+      if (!!bytes) ds << *bytes;
       return ds;
    }
 
    /**
-    *  Deserialize an sysio::bls_public_key from a stream
+    *  Deserialize a sysio::shared_bytes from a stream
     *
-    *  Allocates the key storage when `pubkey` is null.
+    *  Allocates the storage when `bytes` is null.
     *
-    *  @ingroup public_key
     *  @param ds - The stream to read
-    *  @param pubkey - The destination for deserialized value
+    *  @param bytes - The destination for deserialized value
     *  @tparam DataStream - Type of datastream buffer
+    *  @tparam Size - Number of bytes held
     *  @return DataStream& - Reference to the datastream
     */
-   template<typename DataStream>
-   inline DataStream& operator>>(DataStream& ds, sysio::bls_public_key& pubkey) {
+   template<typename DataStream, std::size_t Size>
+   inline DataStream& operator>>(DataStream& ds, sysio::shared_bytes<Size>& bytes) {
       bool b;
       ds >> b;
       if (b) {
-         if (!pubkey) pubkey = std::make_shared<sysio::bls_public_key::element_type>();
-         ds >> *pubkey;
+         if (!bytes) bytes = std::make_shared<typename sysio::shared_bytes<Size>::element_type>();
+         ds >> *bytes;
       } else {
-         pubkey = nullptr;
+         bytes = nullptr;
       }
       return ds;
    }
 
    /// @endcond
+
+   /**
+    * SYSIO BLS public key data
+    *
+    * Representation of a BLS public key, compared by value (see sysio::shared_bytes)
+    *
+    * @ingroup public_key
+    */
+   using bls_public_key = shared_bytes<96>;
 
    /**
     *  SYSIO Public Key
@@ -275,55 +320,11 @@ namespace sysio {
    /**
     * SYSIO BLS signature data
     *
-    * Representation of a BLS signature in crypto signature variant
+    * Representation of a BLS signature in crypto signature variant, compared by value (see sysio::shared_bytes)
     *
     * @ingroup signature
     */
-   using bls_signature = std::shared_ptr<std::array<uint8_t, 192>>;
-
-   /// @cond IMPLEMENTATIONS
-
-   /**
-    *  Serialize an sysio::bls_signature_ptr into a stream
-    *
-    *  @ingroup signature
-    *  @param ds - The stream to write
-    *  @param sig - The value to serialize
-    *  @tparam DataStream - Type of datastream buffer
-    *  @return DataStream& - Reference to the datastream
-    */
-   template<typename DataStream>
-   inline DataStream& operator<<(DataStream& ds, const sysio::bls_signature& sig) {
-      ds << !!sig;
-      if (!!sig) ds << *sig;
-      return ds;
-   }
-
-   /**
-    *  Deserialize an sysio::bls_signature from a stream
-    *
-    *  Allocates the signature storage when `sig` is null.
-    *
-    *  @ingroup signature
-    *  @param ds - The stream to read
-    *  @param sig - The destination for deserialized value
-    *  @tparam DataStream - Type of datastream buffer
-    *  @return DataStream& - Reference to the datastream
-    */
-   template<typename DataStream>
-   inline DataStream& operator>>(DataStream& ds, sysio::bls_signature& sig) {
-      bool b;
-      ds >> b;
-      if (b) {
-         if (!sig) sig = std::make_shared<sysio::bls_signature::element_type>();
-         ds >> *sig;
-      } else {
-         sig = nullptr;
-      }
-      return ds;
-   }
-
-   /// @endcond
+   using bls_signature = shared_bytes<192>;
 
    /**
     *  SYSIO Signature
