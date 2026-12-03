@@ -9,6 +9,7 @@
 #include "serialize.hpp"
 
 #include <array>
+#include <memory>
 #include <optional>
 
 namespace sysio {
@@ -135,7 +136,9 @@ namespace sysio {
    }
 
    /**
-    *  Deserialize an sysio::bls_public_key_ptr from a stream
+    *  Deserialize an sysio::bls_public_key from a stream
+    *
+    *  Allocates the key storage when `pubkey` is null.
     *
     *  @ingroup public_key
     *  @param ds - The stream to read
@@ -148,7 +151,7 @@ namespace sysio {
       bool b;
       ds >> b;
       if (b) {
-         if (!pubkey) pubkey = std::make_shared<std::array<uint8_t, 96>>();
+         if (!pubkey) pubkey = std::make_shared<sysio::bls_public_key::element_type>();
          ds >> *pubkey;
       } else {
          pubkey = nullptr;
@@ -297,7 +300,9 @@ namespace sysio {
    }
 
    /**
-    *  Deserialize an sysio::bls_signature_ptr from a stream
+    *  Deserialize an sysio::bls_signature from a stream
+    *
+    *  Allocates the signature storage when `sig` is null.
     *
     *  @ingroup signature
     *  @param ds - The stream to read
@@ -310,6 +315,7 @@ namespace sysio {
       bool b;
       ds >> b;
       if (b) {
+         if (!sig) sig = std::make_shared<sysio::bls_signature::element_type>();
          ds >> *sig;
       } else {
          sig = nullptr;
