@@ -74,10 +74,7 @@ class datastream {
       *  @return true
       */
       inline bool write( const char* d, size_t s ) {
-        sysio::check( _end - _pos >= (int32_t)s, "datastream attempted to write past the end" );
-        memcpy( (void*)_pos, d, s );
-        _pos += s;
-        return true;
+        return write( static_cast<const void*>(d), s );
       }
 
      /**
@@ -100,7 +97,9 @@ class datastream {
       *  @return true
       */
       inline bool write( const void* d, size_t s ) {
-        sysio::check( _end - _pos >= (int32_t)s, "datastream attempted to write past the end" );
+        const ptrdiff_t available = _end - _pos;
+        sysio::check( available >= 0 && s <= static_cast<size_t>(available),
+                      "datastream attempted to write past the end" );
         memcpy( (void*)_pos, d, s );
         _pos += s;
         return true;
@@ -678,6 +677,7 @@ datastream<Stream>& operator >> ( datastream<Stream>& ds, T (&v)[N] ) {
  *  a time. Not constexpr: a constant pack_size would let kv::is_fixed_serializable_v move structs holding arrays onto
  *  the memcpy path of kv::table and kv::global.
  *
+ *  @pre The array does not overlap the stream bytes it is written to
  *  @param ds - The stream to write
  *  @param v - The value to serialize
  *  @tparam Stream - Type of datastream buffer
@@ -702,6 +702,7 @@ datastream<Stream>& operator << ( datastream<Stream>& ds, const std::array<T,N>&
  *  An array of a cv-unqualified arithmetic type other than bool is read in one call, any other array one element at a
  *  time.
  *
+ *  @pre The array does not overlap the stream bytes it is read from
  *  @param ds - The stream to read
  *  @param v - The destination for deserialized value
  *  @tparam Stream - Type of datastream buffer

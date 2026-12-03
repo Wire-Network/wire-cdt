@@ -98,6 +98,15 @@ SYSIO_TEST_BEGIN(datastream_test)
 
    CHECK_ASSERT( "datastream attempted to write past the end", ([&]() {ds.write(buffer, 1);}) )
 
+   // A byte count past INT32_MAX is checked whole through both overloads, before any copy
+   datastream<char*> one_byte{datastream_buffer, 1};
+   for (const size_t oversized : {size_t{1} << 31, (size_t{1} << 32) + 1}) {
+      CHECK_ASSERT( "datastream attempted to write past the end", ([&]() {one_byte.write(buffer, oversized);}) )
+      CHECK_ASSERT( "datastream attempted to write past the end",
+                    ([&]() {one_byte.write(static_cast<const void*>(buffer), oversized);}) )
+   }
+   CHECK_EQUAL( one_byte.tellp(), 0 )
+
    // inline bool put(char)
    ds.seekp(0);
    CHECK_EQUAL( ds.put('c'), true )
