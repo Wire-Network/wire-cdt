@@ -74,10 +74,7 @@ class datastream {
       *  @return true
       */
       inline bool write( const char* d, size_t s ) {
-        sysio::check( _end - _pos >= (int32_t)s, "datastream attempted to write past the end" );
-        memcpy( (void*)_pos, d, s );
-        _pos += s;
-        return true;
+        return write( static_cast<const void*>(d), s );
       }
 
      /**
@@ -100,7 +97,9 @@ class datastream {
       *  @return true
       */
       inline bool write( const void* d, size_t s ) {
-        sysio::check( _end - _pos >= (int32_t)s, "datastream attempted to write past the end" );
+        const ptrdiff_t available = _end - _pos;
+        sysio::check( available >= 0 && s <= static_cast<size_t>(available),
+                      "datastream attempted to write past the end" );
         memcpy( (void*)_pos, d, s );
         _pos += s;
         return true;
@@ -525,41 +524,6 @@ datastream<Stream>& operator >> ( datastream<Stream>& ds, std::string& v ) {
    return ds;
 }
 
-/**
- *  Serialize a fixed size std::array
- *
- *  @param ds - The stream to write
- *  @param v - The value to serialize
- *  @tparam Stream - Type of datastream buffer
- *  @tparam T - Type of the object contained in the array
- *  @tparam N - Size of the array
- *  @return datastream<Stream>& - Reference to the datastream
- */
-template<typename Stream, typename T, std::size_t N>
-datastream<Stream>& operator << ( datastream<Stream>& ds, const std::array<T,N>& v ) {
-   for( const auto& i : v )
-      ds << i;
-   return ds;
-}
-
-
-/**
- *  Deserialize a fixed size std::array
- *
- *  @param ds - The stream to read
- *  @param v - The destination for deserialized value
- *  @tparam Stream - Type of datastream buffer
- *  @tparam T - Type of the object contained in the array
- *  @tparam N - Size of the array
- *  @return datastream<Stream>& - Reference to the datastream
- */
-template<typename Stream, typename T, std::size_t N>
-datastream<Stream>& operator >> ( datastream<Stream>& ds, std::array<T,N>& v ) {
-   for( auto& i : v )
-      ds >> i;
-   return ds;
-}
-
 namespace _datastream_detail {
    /**
     * Check if type T is a pointer
@@ -586,6 +550,19 @@ namespace _datastream_detail {
    constexpr bool is_primitive() {
       return std::is_arithmetic<T>::value ||
              std::is_enum<T>::value;
+   }
+
+   /**
+    * Check if an array of T packs as one copy of its bytes
+    *
+    * @tparam T - The type to be checked
+    * @return true if T is a cv-unqualified arithmetic type other than bool, whose element overload copies its bytes
+    * @return false otherwise: a bool read maps any nonzero byte to true, and an enum may have its own overloads
+    */
+   template<typename T>
+   constexpr bool is_bulk_copyable() {
+      return std::is_arithmetic<T>::value && std::is_same<T, std::remove_cv_t<T>>::value &&
+             !std::is_same<T, bool>::value;
    }
 
    /*
@@ -690,6 +667,57 @@ datastream<Stream>& operator >> ( datastream<Stream>& ds, T (&v)[N] ) {
    ds >> s;
    sysio::check( N == s.value, "T[] size and unpacked size don't match");
    ds.read((char*)&v[0], sizeof(v));
+   return ds;
+}
+
+/**
+ *  Serialize a fixed size std::array
+ *
+ *  An array of a cv-unqualified arithmetic type other than bool is written in one call, any other array one element at
+ *  a time. Not constexpr: a constant pack_size would let kv::is_fixed_serializable_v move structs holding arrays onto
+ *  the memcpy path of kv::table and kv::global.
+ *
+ *  @pre The array does not overlap the stream bytes it is written to
+ *  @param ds - The stream to write
+ *  @param v - The value to serialize
+ *  @tparam Stream - Type of datastream buffer
+ *  @tparam T - Type of the object contained in the array
+ *  @tparam N - Size of the array
+ *  @return datastream<Stream>& - Reference to the datastream
+ */
+template<typename Stream, typename T, std::size_t N>
+datastream<Stream>& operator << ( datastream<Stream>& ds, const std::array<T,N>& v ) {
+   if constexpr (_datastream_detail::is_bulk_copyable<T>() && N != 0) { // an empty array may meet a null buffer
+      ds.write( v.data(), N * sizeof(T) );
+   } else {
+      for( const auto& i : v )
+         ds << i;
+   }
+   return ds;
+}
+
+/**
+ *  Deserialize a fixed size std::array
+ *
+ *  An array of a cv-unqualified arithmetic type other than bool is read in one call, any other array one element at a
+ *  time.
+ *
+ *  @pre The array does not overlap the stream bytes it is read from
+ *  @param ds - The stream to read
+ *  @param v - The destination for deserialized value
+ *  @tparam Stream - Type of datastream buffer
+ *  @tparam T - Type of the object contained in the array
+ *  @tparam N - Size of the array
+ *  @return datastream<Stream>& - Reference to the datastream
+ */
+template<typename Stream, typename T, std::size_t N>
+datastream<Stream>& operator >> ( datastream<Stream>& ds, std::array<T,N>& v ) {
+   if constexpr (_datastream_detail::is_bulk_copyable<T>() && N != 0) {
+      ds.read( v.data(), N * sizeof(T) );
+   } else {
+      for( auto& i : v )
+         ds >> i;
+   }
    return ds;
 }
 

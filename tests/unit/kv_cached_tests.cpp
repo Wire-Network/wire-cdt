@@ -29,6 +29,7 @@
 #include <sysio/serialize.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <map>
 #include <string>
@@ -71,6 +72,20 @@ inline bool operator==(const blob_state& a, const blob_state& b) {
 }
 static_assert(!sysio::kv::is_fixed_serializable_v<blob_state>,
               "blob_state must exercise kv::global's packed path");
+
+/// Holds a std::array, whose pack_size is not a constant expression, so kv::global packs it although
+/// sizeof == pack_size.
+struct array_state {
+   std::array<uint8_t, 8> bytes{};
+   uint64_t               counter = 0;
+
+   SYSLIB_SERIALIZE(array_state, (bytes)(counter))
+};
+static_assert(std::is_trivially_copyable_v<array_state> &&
+              sizeof(array_state) == sizeof(std::array<uint8_t, 8>) + sizeof(uint64_t),
+              "array_state must have no padding, so only its pack_size keeps it off the memcpy path");
+static_assert(!sysio::kv::is_fixed_serializable_v<array_state>,
+              "a struct holding a std::array must keep kv::global's packed path");
 
 /// A blob whose packed size comfortably exceeds kv_value_stack_size.
 blob_state make_big_blob(uint64_t seed) {
