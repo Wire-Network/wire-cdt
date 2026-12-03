@@ -197,8 +197,8 @@ namespace sysio {
    /**
     *  Deserialize a shared byte array from a stream
     *
-    *  A present payload is read into newly allocated storage, so copies that shared the previous storage keep their
-    *  bytes.
+    *  Reads a present payload in full, then gives the holder new storage holding it: copies that shared the previous
+    *  storage keep their bytes, and a failed read leaves the holder unchanged.
     *
     *  @param ds - The stream to read
     *  @param bytes - The destination for deserialized value
@@ -211,8 +211,9 @@ namespace sysio {
       bool b;
       ds >> b;
       if (b) {
-         bytes = std::make_shared<std::array<uint8_t, Size>>();
-         ds >> *bytes;
+         std::array<uint8_t, Size> data;
+         ds >> data;
+         bytes = std::make_shared<std::array<uint8_t, Size>>(data);
       } else {
          bytes = nullptr;
       }

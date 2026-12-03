@@ -95,7 +95,7 @@ SYSIO_TEST_END
 // BLS alternatives of sysio::signature / sysio::public_key are std::shared_ptr,
 // and variant deserialization starts the alternative null. Pins that unpacking
 // allocates the storage and keeps every payload byte, that an absent payload
-// unpacks null, and that a truncated payload aborts.
+// unpacks null, and that a truncated payload aborts and leaves the holder unchanged.
 SYSIO_TEST_BEGIN(bls_pack_roundtrip_test)
    using bls_signature_bytes  = sysio::bls_signature::element_type;
    using bls_public_key_bytes = sysio::bls_public_key::element_type;
@@ -180,7 +180,7 @@ SYSIO_TEST_BEGIN(bls_pack_roundtrip_test)
       CHECK_EQUAL( (target == nullptr), true )
    }
 
-   // --- truncated payload: reading into a null holder allocates, then aborts on the short read ---
+   // --- truncated payload: the read aborts and leaves the holder unchanged, null or populated ---
    {
       std::vector<char> truncated( sig_bytes.size(), 0 );   // presence flag + 191 of the 192 payload bytes
       truncated[0] = present;
@@ -188,6 +188,17 @@ SYSIO_TEST_BEGIN(bls_pack_roundtrip_test)
       sysio::bls_signature target;
       sysio::datastream<const char*> ds( truncated.data(), truncated.size() );
       CHECK_ASSERT( read_past_end, ([&](){ ds >> target; }) )
+      CHECK_EQUAL( (target == nullptr), true )
+
+      constexpr uint8_t kept = 0x42;
+      sysio::bls_public_key populated = std::make_shared<bls_public_key_bytes>();
+      (*populated)[0] = kept;
+      const bls_public_key_bytes* const original_storage = populated.get();
+      const std::vector<char> flag_only{ present };   // presence flag, no payload
+      sysio::datastream<const char*> flag_ds( flag_only.data(), flag_only.size() );
+      CHECK_ASSERT( read_past_end, ([&](){ flag_ds >> populated; }) )
+      CHECK_EQUAL( (populated.get() == original_storage), true )
+      CHECK_EQUAL( ((*populated)[0] == kept), true )
    }
 SYSIO_TEST_END
 
