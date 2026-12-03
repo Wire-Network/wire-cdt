@@ -6,10 +6,15 @@
 #include <sysio/tester.hpp>
 #include <sysio/crypto.hpp>
 #include <sysio/crypto_ext.hpp>
+#include <sysio/datastream.hpp>
 
+#include <array>
 #include <cstring>
+#include <memory>
 #include <optional>
 #include <type_traits>
+#include <variant>
+#include <vector>
 
 using sysio::public_key;
 using sysio::signature;
@@ -69,6 +74,89 @@ SYSIO_TEST_BEGIN(signature_type_test)
    // bool operator!=(const signature&, const signature&)
    CHECK_EQUAL( (signature(std::in_place_index<0>, std::array<char, 65>{1}) != signature(std::in_place_index<0>, std::array<char, 65>{})), true  )
    CHECK_EQUAL( (signature(std::in_place_index<0>, std::array<char, 65>{})  != signature(std::in_place_index<0>, std::array<char, 65>{})), false )
+SYSIO_TEST_END
+
+// BLS alternatives of sysio::signature / sysio::public_key are std::shared_ptr,
+// and variant deserialization starts the alternative null. Pins that unpacking
+// allocates the storage and keeps every payload byte, that an absent payload
+// unpacks null, and that a truncated payload aborts. Variant equality compares
+// these alternatives by pointer, so the checks compare the pointed-to bytes.
+SYSIO_TEST_BEGIN(bls_pack_roundtrip_test)
+   using bls_signature_bytes  = sysio::bls_signature::element_type;
+   using bls_public_key_bytes = sysio::bls_public_key::element_type;
+   constexpr size_t bls_index    = 5;   // BLS alternative of both variants
+   constexpr size_t header_bytes = 2;   // variant index + payload-present flag
+   constexpr char   present      = 1;
+   constexpr char   absent       = 0;
+   constexpr char   read_past_end[] = "datastream attempted to read past the end";
+
+   // Distinct bytes with the high bit set, so a dropped, shifted or zeroed byte shows.
+   auto fill_pattern = []( auto& bytes ) {
+      for ( size_t i = 0; i < bytes.size(); ++i ) bytes[i] = static_cast<uint8_t>( 0xff - i );
+   };
+
+   // --- signature: the 192 payload bytes survive pack -> unpack -> pack ---
+   bls_signature_bytes sig_bytes{};
+   fill_pattern( sig_bytes );
+   const signature sig( std::in_place_index<bls_index>, std::make_shared<bls_signature_bytes>( sig_bytes ) );
+   const std::vector<char> packed_sig = sysio::pack( sig );
+   CHECK_EQUAL( packed_sig.size(), header_bytes + sig_bytes.size() )
+   CHECK_EQUAL( packed_sig[0], static_cast<char>( bls_index ) )
+   CHECK_EQUAL( packed_sig[1], present )
+   {
+      const signature unpacked = sysio::unpack<signature>( packed_sig );
+      CHECK_EQUAL( unpacked.index(), bls_index )
+      const sysio::bls_signature* held = std::get_if<bls_index>( &unpacked );
+      REQUIRE_EQUAL( (held != nullptr && *held != nullptr), true )
+      CHECK_EQUAL( (**held == sig_bytes), true )
+      CHECK_EQUAL( (sysio::pack( unpacked ) == packed_sig), true )
+   }
+
+   // --- public key: the 96 payload bytes survive pack -> unpack -> pack ---
+   bls_public_key_bytes key_bytes{};
+   fill_pattern( key_bytes );
+   const public_key key( std::in_place_index<bls_index>, std::make_shared<bls_public_key_bytes>( key_bytes ) );
+   const std::vector<char> packed_key = sysio::pack( key );
+   CHECK_EQUAL( packed_key.size(), header_bytes + key_bytes.size() )
+   {
+      const public_key unpacked = sysio::unpack<public_key>( packed_key );
+      CHECK_EQUAL( unpacked.index(), bls_index )
+      const sysio::bls_public_key* held = std::get_if<bls_index>( &unpacked );
+      REQUIRE_EQUAL( (held != nullptr && *held != nullptr), true )
+      CHECK_EQUAL( (**held == key_bytes), true )
+      CHECK_EQUAL( (sysio::pack( unpacked ) == packed_key), true )
+   }
+
+   // --- absent payload: a BLS-tagged null signature unpacks null ---
+   const signature null_sig( std::in_place_index<bls_index>, nullptr );
+   const std::vector<char> packed_null = sysio::pack( null_sig );
+   CHECK_EQUAL( packed_null.size(), header_bytes )
+   CHECK_EQUAL( packed_null[1], absent )
+   {
+      const signature unpacked = sysio::unpack<signature>( packed_null );
+      CHECK_EQUAL( unpacked.index(), bls_index )
+      CHECK_EQUAL( (std::get<bls_index>( unpacked ) == nullptr), true )
+   }
+
+   // --- reading into a holder that already has storage: overwrites it, or resets it to null ---
+   {
+      const std::vector<char> bare_sig  = sysio::pack( std::get<bls_index>( sig ) );
+      const std::vector<char> bare_null = sysio::pack( std::get<bls_index>( null_sig ) );
+      sysio::bls_signature target = std::make_shared<bls_signature_bytes>();
+      sysio::datastream<const char*> sig_ds( bare_sig.data(), bare_sig.size() );
+      sig_ds >> target;
+      REQUIRE_EQUAL( (target != nullptr), true )
+      CHECK_EQUAL( (*target == sig_bytes), true )
+      sysio::datastream<const char*> null_ds( bare_null.data(), bare_null.size() );
+      null_ds >> target;
+      CHECK_EQUAL( (target == nullptr), true )
+   }
+
+   // --- truncated payload aborts ---
+   {
+      const std::vector<char> truncated( packed_sig.begin(), packed_sig.end() - 1 );
+      CHECK_ASSERT( read_past_end, ([&](){ (void)sysio::unpack<signature>( truncated ); }) )
+   }
 SYSIO_TEST_END
 
 // Exercises the recover_key / try_recover_key wrappers end to end against a
@@ -193,6 +281,7 @@ int main(int argc, char* argv[]) {
    SYSIO_TEST(public_key_type_test)
    SYSIO_TEST(public_key_ordering_test)
    SYSIO_TEST(signature_type_test)
+   SYSIO_TEST(bls_pack_roundtrip_test)
    SYSIO_TEST(try_recover_key_test)
    SYSIO_TEST(ed25519_verify_test)
    return has_failed();
