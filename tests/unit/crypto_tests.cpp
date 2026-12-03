@@ -95,20 +95,27 @@ SYSIO_TEST_BEGIN(bls_pack_roundtrip_test)
       for ( size_t i = 0; i < bytes.size(); ++i ) bytes[i] = static_cast<uint8_t>( 0xff - i );
    };
 
+   // CHECK_EQUAL is non-fatal: each buffer index or dereference below is guarded by the check before it.
+
    // --- signature: the 192 payload bytes survive pack -> unpack -> pack ---
    bls_signature_bytes sig_bytes{};
    fill_pattern( sig_bytes );
    const signature sig( std::in_place_index<bls_index>, std::make_shared<bls_signature_bytes>( sig_bytes ) );
    const std::vector<char> packed_sig = sysio::pack( sig );
-   CHECK_EQUAL( packed_sig.size(), header_bytes + sig_bytes.size() )
-   CHECK_EQUAL( packed_sig[0], static_cast<char>( bls_index ) )
-   CHECK_EQUAL( packed_sig[1], present )
+   const bool sig_size_ok = packed_sig.size() == header_bytes + sig_bytes.size();
+   CHECK_EQUAL( sig_size_ok, true )
+   if ( sig_size_ok ) {
+      CHECK_EQUAL( packed_sig[0], static_cast<char>( bls_index ) )
+      CHECK_EQUAL( packed_sig[1], present )
+   }
    {
       const signature unpacked = sysio::unpack<signature>( packed_sig );
       CHECK_EQUAL( unpacked.index(), bls_index )
       const sysio::bls_signature* held = std::get_if<bls_index>( &unpacked );
-      REQUIRE_EQUAL( (held != nullptr && *held != nullptr), true )
-      CHECK_EQUAL( (**held == sig_bytes), true )
+      const bool has_payload = held != nullptr && *held != nullptr;
+      CHECK_EQUAL( has_payload, true )
+      if ( has_payload )
+         CHECK_EQUAL( (**held == sig_bytes), true )
       CHECK_EQUAL( (sysio::pack( unpacked ) == packed_sig), true )
    }
 
@@ -122,16 +129,20 @@ SYSIO_TEST_BEGIN(bls_pack_roundtrip_test)
       const public_key unpacked = sysio::unpack<public_key>( packed_key );
       CHECK_EQUAL( unpacked.index(), bls_index )
       const sysio::bls_public_key* held = std::get_if<bls_index>( &unpacked );
-      REQUIRE_EQUAL( (held != nullptr && *held != nullptr), true )
-      CHECK_EQUAL( (**held == key_bytes), true )
+      const bool has_payload = held != nullptr && *held != nullptr;
+      CHECK_EQUAL( has_payload, true )
+      if ( has_payload )
+         CHECK_EQUAL( (**held == key_bytes), true )
       CHECK_EQUAL( (sysio::pack( unpacked ) == packed_key), true )
    }
 
    // --- absent payload: a BLS-tagged null signature unpacks null ---
    const signature null_sig( std::in_place_index<bls_index>, nullptr );
    const std::vector<char> packed_null = sysio::pack( null_sig );
-   CHECK_EQUAL( packed_null.size(), header_bytes )
-   CHECK_EQUAL( packed_null[1], absent )
+   const bool null_size_ok = packed_null.size() == header_bytes;
+   CHECK_EQUAL( null_size_ok, true )
+   if ( null_size_ok )
+      CHECK_EQUAL( packed_null[1], absent )
    {
       const signature unpacked = sysio::unpack<signature>( packed_null );
       CHECK_EQUAL( unpacked.index(), bls_index )
@@ -145,17 +156,23 @@ SYSIO_TEST_BEGIN(bls_pack_roundtrip_test)
       sysio::bls_signature target = std::make_shared<bls_signature_bytes>();
       sysio::datastream<const char*> sig_ds( bare_sig.data(), bare_sig.size() );
       sig_ds >> target;
-      REQUIRE_EQUAL( (target != nullptr), true )
-      CHECK_EQUAL( (*target == sig_bytes), true )
+      const bool target_held = target != nullptr;
+      CHECK_EQUAL( target_held, true )
+      if ( target_held )
+         CHECK_EQUAL( (*target == sig_bytes), true )
       sysio::datastream<const char*> null_ds( bare_null.data(), bare_null.size() );
       null_ds >> target;
       CHECK_EQUAL( (target == nullptr), true )
    }
 
-   // --- truncated payload aborts ---
+   // --- truncated payload: reading into a null holder allocates, then aborts on the short read ---
    {
-      const std::vector<char> truncated( packed_sig.begin(), packed_sig.end() - 1 );
-      CHECK_ASSERT( read_past_end, ([&](){ (void)sysio::unpack<signature>( truncated ); }) )
+      std::vector<char> truncated( sig_bytes.size(), 0 );   // presence flag + 191 of the 192 payload bytes
+      truncated[0] = present;
+      // Holder and stream live outside CHECK_ASSERT, whose longjmp skips destructors inside the lambda.
+      sysio::bls_signature target;
+      sysio::datastream<const char*> ds( truncated.data(), truncated.size() );
+      CHECK_ASSERT( read_past_end, ([&](){ ds >> target; }) )
    }
 SYSIO_TEST_END
 
