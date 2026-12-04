@@ -7,18 +7,34 @@
 #include <sysio/crypto.hpp>
 #include <sysio/crypto_ext.hpp>
 #include <sysio/datastream.hpp>
+#include <sysio/producer_schedule.hpp>
 
 #include <array>
 #include <cstring>
 #include <memory>
 #include <optional>
+#include <set>
 #include <type_traits>
+#include <unordered_set>
 #include <variant>
 #include <vector>
 
 using sysio::public_key;
 using sysio::signature;
 using namespace sysio::native;
+
+namespace {
+   constexpr size_t bls_variant_index = 5;   // BLS alternative of sysio::public_key and sysio::signature
+
+   /// A BLS-tagged `Variant` whose payload, in its own allocation, is all zero except `value` at `position`.
+   template<typename Variant>
+   Variant bls_value( size_t position, uint8_t value ) {
+      using bytes_type = typename std::variant_alternative_t<bls_variant_index, Variant>::element_type;
+      bytes_type bytes{};
+      bytes[position] = value;
+      return Variant( std::in_place_index<bls_variant_index>, std::make_shared<bytes_type>( bytes ) );
+   }
+}
 
 // Definitions in `sysio.cdt/libraries/sysio/crypto.hpp`
 SYSIO_TEST_BEGIN(public_key_type_test)
@@ -79,8 +95,7 @@ SYSIO_TEST_END
 // BLS alternatives of sysio::signature / sysio::public_key are std::shared_ptr,
 // and variant deserialization starts the alternative null. Pins that unpacking
 // allocates the storage and keeps every payload byte, that an absent payload
-// unpacks null, and that a truncated payload aborts. Variant equality compares
-// these alternatives by pointer, so the checks compare the pointed-to bytes.
+// unpacks null, and that a truncated payload aborts and leaves the holder unchanged.
 SYSIO_TEST_BEGIN(bls_pack_roundtrip_test)
    using bls_signature_bytes  = sysio::bls_signature::element_type;
    using bls_public_key_bytes = sysio::bls_public_key::element_type;
@@ -149,7 +164,7 @@ SYSIO_TEST_BEGIN(bls_pack_roundtrip_test)
       CHECK_EQUAL( (std::get<bls_index>( unpacked ) == nullptr), true )
    }
 
-   // --- reading into a holder that already has storage: overwrites it, or resets it to null ---
+   // --- reading into a holder that already has storage: replaces it, or resets it to null ---
    {
       const std::vector<char> bare_sig  = sysio::pack( std::get<bls_index>( sig ) );
       const std::vector<char> bare_null = sysio::pack( std::get<bls_index>( null_sig ) );
@@ -165,7 +180,7 @@ SYSIO_TEST_BEGIN(bls_pack_roundtrip_test)
       CHECK_EQUAL( (target == nullptr), true )
    }
 
-   // --- truncated payload: reading into a null holder allocates, then aborts on the short read ---
+   // --- truncated payload: the read aborts and leaves the holder unchanged, null or populated ---
    {
       std::vector<char> truncated( sig_bytes.size(), 0 );   // presence flag + 191 of the 192 payload bytes
       truncated[0] = present;
@@ -173,7 +188,220 @@ SYSIO_TEST_BEGIN(bls_pack_roundtrip_test)
       sysio::bls_signature target;
       sysio::datastream<const char*> ds( truncated.data(), truncated.size() );
       CHECK_ASSERT( read_past_end, ([&](){ ds >> target; }) )
+      CHECK_EQUAL( (target == nullptr), true )
+
+      constexpr uint8_t kept = 0x42;
+      sysio::bls_public_key populated = std::make_shared<bls_public_key_bytes>();
+      (*populated)[0] = kept;
+      const bls_public_key_bytes* const original_storage = populated.get();
+      const std::vector<char> flag_only{ present };   // presence flag, no payload
+      sysio::datastream<const char*> flag_ds( flag_only.data(), flag_only.size() );
+      CHECK_ASSERT( read_past_end, ([&](){ flag_ds >> populated; }) )
+      CHECK_EQUAL( (populated.get() == original_storage), true )
+      CHECK_EQUAL( ((*populated)[0] == kept), true )
    }
+SYSIO_TEST_END
+
+// BLS alternatives compare by their bytes, as the chain compares them (fc::crypto eq_comparator / less_comparator):
+// the same bytes in separate allocations are equal, non-null values order by an unsigned byte comparison, and a null
+// holder equals another null holder and orders before every non-null one. Values that order higher are allocated
+// first, so an ordering that followed allocation addresses would not pass by accident.
+SYSIO_TEST_BEGIN(bls_value_comparison_test)
+   using bls_public_key_bytes = sysio::bls_public_key::element_type;
+   constexpr size_t  first_byte = 0;
+   constexpr size_t  last_byte  = std::tuple_size_v<bls_public_key_bytes> - 1;
+   constexpr uint8_t low        = 0x01;
+   constexpr uint8_t high       = 0x80;   // 128 unsigned, -128 signed
+
+   const public_key high_key  = bls_value<public_key>( first_byte, high );
+   const public_key low_key   = bls_value<public_key>( first_byte, low );
+   const public_key low_key2  = bls_value<public_key>( first_byte, low );   // same bytes, separate allocation
+   const public_key last_high = bls_value<public_key>( last_byte, high );   // differs from last_low in the last byte
+   const public_key last_low  = bls_value<public_key>( last_byte, low );
+   const public_key zero_key  = bls_value<public_key>( first_byte, 0 );
+   const public_key null_key( std::in_place_index<bls_variant_index>, nullptr );
+   const public_key null_key2( std::in_place_index<bls_variant_index>, nullptr );
+   CHECK_EQUAL( (std::get<bls_variant_index>( low_key ).get() != std::get<bls_variant_index>( low_key2 ).get()), true )
+
+   // --- equality: the same bytes are equal wherever they live; different bytes are not ---
+   CHECK_EQUAL( (low_key == low_key2), true )
+   CHECK_EQUAL( (low_key != low_key2), false )
+   CHECK_EQUAL( (low_key == high_key), false )
+   CHECK_EQUAL( (low_key != high_key), true )
+   CHECK_EQUAL( (last_low == last_high), false )
+
+   // --- ordering: unsigned bytes, decided by the first byte that differs, at any position ---
+   CHECK_EQUAL( (low_key < high_key), true )
+   CHECK_EQUAL( (high_key < low_key), false )
+   CHECK_EQUAL( (last_low < last_high), true )
+   CHECK_EQUAL( (last_high < last_low), false )
+   CHECK_EQUAL( (last_high < low_key), true )   // first byte 0x00 < 0x01 decides before the last byte
+   CHECK_EQUAL( (low_key < low_key2), false )
+   CHECK_EQUAL( (low_key2 < low_key), false )
+
+   // --- null: equals null, orders before every non-null value, including all-zero bytes ---
+   CHECK_EQUAL( (null_key == null_key2), true )
+   CHECK_EQUAL( (null_key != null_key2), false )
+   CHECK_EQUAL( (null_key == zero_key), false )
+   CHECK_EQUAL( (null_key < null_key2), false )
+   CHECK_EQUAL( (null_key < zero_key), true )
+   CHECK_EQUAL( (zero_key < null_key), false )
+
+   // --- the variant index decides before the BLS bytes: a K1 key orders before any BLS key ---
+   std::array<uint8_t, 33> k1_bytes{};
+   k1_bytes.fill( 0xff );
+   const public_key k1_key( std::in_place_index<0>, k1_bytes );
+   CHECK_EQUAL( (k1_key < null_key), true )
+   CHECK_EQUAL( (null_key < k1_key), false )
+
+   // --- the alternative on its own, against another holder, a plain std::shared_ptr, and nullptr ---
+   const sysio::bls_public_key& low_alt  = std::get<bls_variant_index>( low_key );
+   const sysio::bls_public_key& low_alt2 = std::get<bls_variant_index>( low_key2 );
+   const sysio::bls_public_key& high_alt = std::get<bls_variant_index>( high_key );
+   const sysio::bls_public_key& null_alt = std::get<bls_variant_index>( null_key );
+   CHECK_EQUAL( (low_alt == low_alt2), true )
+   CHECK_EQUAL( (low_alt <= low_alt2), true )
+   CHECK_EQUAL( (low_alt >= low_alt2), true )
+   CHECK_EQUAL( (low_alt < high_alt), true )
+   CHECK_EQUAL( (high_alt > low_alt), true )
+   CHECK_EQUAL( (high_alt <= low_alt), false )
+   CHECK_EQUAL( (null_alt < low_alt), true )
+   const std::shared_ptr<bls_public_key_bytes> plain = std::make_shared<bls_public_key_bytes>( *low_alt );
+   CHECK_EQUAL( (low_alt == plain), true )
+   CHECK_EQUAL( (plain == low_alt), true )
+   CHECK_EQUAL( (null_alt == nullptr), true )
+   CHECK_EQUAL( (low_alt != nullptr), true )
+
+   // --- signatures follow the same rules; the signature variant has no ordering, so its alternative is ordered ---
+   const signature high_sig = bls_value<signature>( first_byte, high );
+   const signature low_sig  = bls_value<signature>( first_byte, low );
+   const signature low_sig2 = bls_value<signature>( first_byte, low );
+   const signature null_sig( std::in_place_index<bls_variant_index>, nullptr );
+   const signature null_sig2( std::in_place_index<bls_variant_index>, nullptr );
+   CHECK_EQUAL( (low_sig == low_sig2), true )
+   CHECK_EQUAL( (low_sig != high_sig), true )
+   CHECK_EQUAL( (null_sig == null_sig2), true )
+   CHECK_EQUAL( (null_sig == low_sig), false )
+   CHECK_EQUAL( (std::get<bls_variant_index>( low_sig ) < std::get<bls_variant_index>( high_sig )), true )
+   CHECK_EQUAL( (std::get<bls_variant_index>( high_sig ) < std::get<bls_variant_index>( low_sig )), false )
+   CHECK_EQUAL( (std::get<bls_variant_index>( null_sig ) < std::get<bls_variant_index>( low_sig )), true )
+SYSIO_TEST_END
+
+// A std::set of public keys keeps one entry per distinct BLS key, so block_signing_authority_v0::is_valid() rejects an
+// authority that lists the same BLS key twice, even when the two copies live in separate allocations. std::hash agrees
+// with ==, so a std::unordered_set of BLS holders dedupes the same way.
+SYSIO_TEST_BEGIN(bls_key_dedupe_test)
+   constexpr size_t   first_byte = 0;
+   constexpr uint8_t  low        = 0x01;
+   constexpr uint8_t  high       = 0x80;
+   constexpr uint16_t weight     = 1;
+   constexpr uint32_t threshold  = 1;
+
+   const public_key high_key  = bls_value<public_key>( first_byte, high );
+   const public_key high_key2 = bls_value<public_key>( first_byte, high );   // same bytes, separate allocation
+   const public_key low_key   = bls_value<public_key>( first_byte, low );
+   const public_key null_key( std::in_place_index<bls_variant_index>, nullptr );
+   const public_key null_key2( std::in_place_index<bls_variant_index>, nullptr );
+
+   // --- std::set: one entry per distinct value, in value order ---
+   const std::set<public_key> keys{ high_key, high_key2, low_key, null_key, null_key2 };
+   CHECK_EQUAL( keys.size(), 3u )
+   CHECK_EQUAL( keys.count( bls_value<public_key>( first_byte, high ) ), 1u )   // found from a fresh allocation
+   const std::vector<public_key> ordered( keys.begin(), keys.end() );
+   const std::vector<public_key> expected{ null_key, low_key, high_key };
+   CHECK_EQUAL( (ordered == expected), true )
+
+   // --- block_signing_authority_v0::is_valid ---
+   const sysio::block_signing_authority_v0 duplicated{ threshold, { { high_key, weight }, { high_key2, weight } } };
+   CHECK_EQUAL( duplicated.is_valid(), false )
+   const sysio::block_signing_authority_v0 null_twice{ threshold, { { null_key, weight }, { null_key2, weight } } };
+   CHECK_EQUAL( null_twice.is_valid(), false )
+   const sysio::block_signing_authority_v0 distinct{ threshold, { { high_key, weight }, { low_key, weight } } };
+   CHECK_EQUAL( distinct.is_valid(), true )
+
+   // --- std::hash / std::unordered_set: equal bytes hash alike, and every null holder hashes alike ---
+   using key_hash = std::hash<sysio::bls_public_key>;
+   const sysio::bls_public_key& high_alt  = std::get<bls_variant_index>( high_key );
+   const sysio::bls_public_key& high_alt2 = std::get<bls_variant_index>( high_key2 );
+   const sysio::bls_public_key& low_alt   = std::get<bls_variant_index>( low_key );
+   const sysio::bls_public_key& null_alt  = std::get<bls_variant_index>( null_key );
+   const sysio::bls_public_key& null_alt2 = std::get<bls_variant_index>( null_key2 );
+   CHECK_EQUAL( (key_hash{}( high_alt ) == key_hash{}( high_alt2 )), true )
+   CHECK_EQUAL( (key_hash{}( null_alt ) == key_hash{}( null_alt2 )), true )
+   const std::unordered_set<sysio::bls_public_key> unique_alts{ high_alt, high_alt2, low_alt, null_alt, null_alt2 };
+   CHECK_EQUAL( unique_alts.size(), 3u )
+   CHECK_EQUAL( unique_alts.count( std::get<bls_variant_index>( bls_value<public_key>( first_byte, high ) ) ), 1u )
+
+   const signature low_sig  = bls_value<signature>( first_byte, low );
+   const signature low_sig2 = bls_value<signature>( first_byte, low );
+   const std::unordered_set<sysio::bls_signature> unique_sigs{ std::get<bls_variant_index>( low_sig ),
+                                                                std::get<bls_variant_index>( low_sig2 ) };
+   CHECK_EQUAL( unique_sigs.size(), 1u )
+SYSIO_TEST_END
+
+// Deserializing into a holder gives it new storage, so a copy that shared the old storage keeps its bytes and a
+// std::set holding that copy keeps its order and still finds it.
+SYSIO_TEST_BEGIN(bls_decode_into_copy_test)
+   constexpr size_t  first_byte = 0;
+   constexpr uint8_t low        = 0x01;
+   constexpr uint8_t mid        = 0x02;
+   constexpr uint8_t high       = 0x03;
+
+   const public_key low_key    = bls_value<public_key>( first_byte, low );
+   const public_key mid_key    = bls_value<public_key>( first_byte, mid );
+   const public_key high_key   = bls_value<public_key>( first_byte, high );
+   const public_key high_fresh = bls_value<public_key>( first_byte, high );   // high_key's bytes, own storage
+   const std::set<public_key> keys{ mid_key, high_key };
+
+   sysio::bls_public_key copy = std::get<bls_variant_index>( high_key );   // shares high_key's storage
+   CHECK_EQUAL( (copy.get() == std::get<bls_variant_index>( high_key ).get()), true )
+   const std::vector<char> packed_low = sysio::pack( std::get<bls_variant_index>( low_key ) );
+   sysio::datastream<const char*> ds( packed_low.data(), packed_low.size() );
+   ds >> copy;
+
+   CHECK_EQUAL( (copy == std::get<bls_variant_index>( low_key )), true )
+   CHECK_EQUAL( (high_key == high_fresh), true )   // the original keeps its bytes
+   CHECK_EQUAL( keys.count( high_fresh ), 1u )
+   const std::vector<public_key> ordered( keys.begin(), keys.end() );
+   const std::vector<public_key> expected{ mid_key, high_fresh };
+   CHECK_EQUAL( (ordered == expected), true )
+SYSIO_TEST_END
+
+// A plain std::shared_ptr of either BLS byte array serializes as the holder does: a presence flag, then the bytes.
+SYSIO_TEST_BEGIN(bls_plain_pointer_pack_test)
+   using bls_public_key_bytes = sysio::bls_public_key::element_type;
+   using bls_signature_bytes  = sysio::bls_signature::element_type;
+   using plain_key_ptr        = std::shared_ptr<bls_public_key_bytes>;
+   using plain_sig_ptr        = std::shared_ptr<bls_signature_bytes>;
+   constexpr uint8_t fill = 0xa5;
+
+   bls_public_key_bytes key_bytes{};
+   key_bytes.fill( fill );
+   auto plain_key = std::make_shared<bls_public_key_bytes>( key_bytes );   // deduced as the plain std::shared_ptr
+   static_assert( std::is_same_v<decltype( plain_key ), plain_key_ptr> );
+   const std::vector<char> packed_key = sysio::pack( plain_key );
+   CHECK_EQUAL( (packed_key == sysio::pack( sysio::bls_public_key( plain_key ) )), true )
+   const plain_key_ptr unpacked_key = sysio::unpack<plain_key_ptr>( packed_key );
+   CHECK_EQUAL( (unpacked_key != nullptr), true )
+   if ( unpacked_key )
+      CHECK_EQUAL( (*unpacked_key == key_bytes), true )
+
+   bls_signature_bytes sig_bytes{};
+   sig_bytes.fill( fill );
+   auto plain_sig = std::make_shared<bls_signature_bytes>( sig_bytes );
+   static_assert( std::is_same_v<decltype( plain_sig ), plain_sig_ptr> );
+   const std::vector<char> packed_sig = sysio::pack( plain_sig );
+   CHECK_EQUAL( (packed_sig == sysio::pack( sysio::bls_signature( plain_sig ) )), true )
+   const plain_sig_ptr unpacked_sig = sysio::unpack<plain_sig_ptr>( packed_sig );
+   CHECK_EQUAL( (unpacked_sig != nullptr), true )
+   if ( unpacked_sig )
+      CHECK_EQUAL( (*unpacked_sig == sig_bytes), true )
+
+   // --- a null plain pointer packs as an absent payload and unpacks null ---
+   const plain_sig_ptr null_sig;
+   const std::vector<char> packed_null = sysio::pack( null_sig );
+   CHECK_EQUAL( (packed_null == sysio::pack( sysio::bls_signature() )), true )
+   CHECK_EQUAL( (sysio::unpack<plain_sig_ptr>( packed_null ) == nullptr), true )
 SYSIO_TEST_END
 
 // Exercises the recover_key / try_recover_key wrappers end to end against a
@@ -299,6 +527,10 @@ int main(int argc, char* argv[]) {
    SYSIO_TEST(public_key_ordering_test)
    SYSIO_TEST(signature_type_test)
    SYSIO_TEST(bls_pack_roundtrip_test)
+   SYSIO_TEST(bls_value_comparison_test)
+   SYSIO_TEST(bls_key_dedupe_test)
+   SYSIO_TEST(bls_decode_into_copy_test)
+   SYSIO_TEST(bls_plain_pointer_pack_test)
    SYSIO_TEST(try_recover_key_test)
    SYSIO_TEST(ed25519_verify_test)
    return has_failed();
