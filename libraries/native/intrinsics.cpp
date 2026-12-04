@@ -43,6 +43,9 @@ extern "C" {
    void set_privileged( capi_name account, bool is_priv ) {
       return intrinsics::get().call<intrinsics::set_privileged>(account, is_priv);
    }
+   int64_t retire_account( capi_name account, capi_name payer ) {
+      return intrinsics::get().call<intrinsics::retire_account>(account, payer);
+   }
    bool is_feature_activated( const capi_checksum256* feature_digest ) {
       return intrinsics::get().call<intrinsics::is_feature_activated>(feature_digest);
    }

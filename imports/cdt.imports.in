@@ -63,6 +63,7 @@ recover_key
 require_auth
 require_auth2
 require_recipient
+retire_account
 ripemd160
 send_inline
 set_action_return_value

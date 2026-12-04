@@ -661,6 +661,7 @@ Antelope; what changed is only *who* the payment lands on by default.
 | 19 × `kv_*` — `kv_set`, `kv_get`, `kv_erase`, `kv_it_*` (6), `kv_idx_*` (10) | The KV database that replaces `db_*_i64`. Full signatures in [kv-intrinsics-reference.md](kv-intrinsics-reference.md). |
 | `get_ram_usage(account) → int64_t` | Bytes currently used by an account. `<sysio/system.h>`. |
 | `get_permission_lower_bound(account, permission, buffer, size)` | Iterate an account's permissions from a starting point. `<sysio/permission.h>`. |
+| `retire_account(account, payer) → int64_t` | Privileged. Retire an account, keeping its name reserved, and return the bytes still billed to it. `<sysio/privileged.h>`. |
 | `blake2b_256(data, data_len, hash, hash_len)` | BLAKE2b-256 hash. `<sysio/crypto_ext.h>`. (`blake2_f`, the compression-function primitive, is in both.) |
 
 ### Removed on Wire

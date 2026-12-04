@@ -972,6 +972,7 @@ struct generation_utils {
          "set_blockchain_parameters_packed",
          "set_parameters_packed",
          "set_privileged",
+         "retire_account",
          "kv_set",
          "kv_erase",
          "kv_idx_store",

@@ -22,6 +22,9 @@ namespace sysio {
          void set_privileged( uint64_t account, bool is_priv );
 
          __attribute__((sysio_wasm_import))
+         int64_t retire_account( uint64_t account, uint64_t payer );
+
+         __attribute__((sysio_wasm_import))
          void set_blockchain_parameters_packed( char* data, uint32_t datalen );
 
          __attribute__((sysio_wasm_import))
@@ -262,6 +265,30 @@ namespace sysio {
     */
    inline void set_privileged( name account, bool is_priv ) {
       internal_use_do_not_use::set_privileged( account.value, is_priv );
+   }
+
+   /**
+    *  Retire an account, freeing as much of its state as the chain can
+    *
+    *  The account record stays, so the name can never be created again, and the account can never sign again.
+    *  The first call removes the `owner` and `active` permissions and the code/ABI record, and moves the RAM of
+    *  the account record to `payer`. Every call then removes the account's resource limits and usage record if
+    *  nothing else is billed to the account. If the account still pays for rows in other contracts, the record
+    *  is kept so those rows keep working, and calling again once they are gone removes it.
+    *
+    *  The action fails, changing nothing, unless the account has no code, no rows in its own tables, no links
+    *  and no permissions besides `owner` and `active`; is not privileged and is not `sysio` or a `sysio.*`
+    *  account; neither authorizes nor pays for any action in the transaction; and is neither the current
+    *  action's account nor its receiver. It also fails in a read-only transaction, when `payer` is the account
+    *  itself, and when the account was already fully released.
+    *
+    *  @ingroup privileged
+    *  @param account - name of the account to delete
+    *  @param payer - account billed for the account record on the first call; not used by a later call
+    *  @return the bytes still billed to the account; 0 once the account is fully released
+    */
+   inline int64_t retire_account( name account, name payer ) {
+      return internal_use_do_not_use::retire_account( account.value, payer.value );
    }
 
    /**

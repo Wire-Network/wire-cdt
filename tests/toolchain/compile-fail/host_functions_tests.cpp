@@ -7,6 +7,7 @@ set_proposed_producers_ex : yes
 set_blockchain_parameters_packed : yes
 set_parameters_packed : yes
 set_privileged  : yes
+retire_account : yes
 */
 
 #include <sysio/sysio.hpp>
@@ -84,7 +85,12 @@ public:
    bool setpriv() {
       bool ispr = is_privileged("sysio"_n);
       sysio::cout << "sysio is privileged : " << ispr << "\n";
-      set_privileged("sysio"_n, ispr);      
+      set_privileged("sysio"_n, ispr);
+      return true;
+   }
+   ACTION_TYPE
+   bool retacct() {
+      retire_account("alice"_n, "sysio"_n);
       return true;
    }
 // KV write operations must be rejected in read-only actions
