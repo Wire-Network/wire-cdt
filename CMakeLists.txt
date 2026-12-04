@@ -80,7 +80,7 @@ configure_file(${CMAKE_SOURCE_DIR}/cmake/CDTWasmToolchain.cmake.in ${CMAKE_BINAR
 # the deb/rpm root: `/usr/lib/cdt`.
 #
 # That is the DISTRO-TOOLCHAIN layout -- the same shape Debian/Fedora use for a
-# bundled compiler toolchain (/usr/lib/llvm-18/...): the ENTIRE self-contained
+# bundled compiler toolchain (/usr/lib/llvm-23/...): the ENTIRE self-contained
 # tree (bin/, lib/, include/, lib/cmake/cdt/, scripts/, share/, cdt.imports)
 # homes at /usr/lib/cdt, and /usr/bin receives ONLY symlinks for the public
 # entry points. The bundled clang/lld/llvm-* binaries therefore never appear in
@@ -94,8 +94,7 @@ configure_file(${CMAKE_SOURCE_DIR}/cmake/CDTWasmToolchain.cmake.in ${CMAKE_BINAR
 # for DEB/RPM only. They cannot be plain install() rules: the destinations sit
 # OUTSIDE this prefix, and the tarball must not grow them.
 #
-# Templates are untouched; this is purely installation configuration, same
-# mechanism as the build-tree variants above.
+# Configure the fallback used by the discoverable distro package config.
 set(CDT_ROOT_DIR "/usr/lib/cdt")
 configure_file(${CMAKE_SOURCE_DIR}/cmake/cdt-config.cmake.in ${CMAKE_BINARY_DIR}/packaging/lib/cmake/cdt/cdt-config.cmake @ONLY)
 configure_file(${CMAKE_SOURCE_DIR}/cmake/CDTMacros.cmake.in ${CMAKE_BINARY_DIR}/packaging/lib/cmake/cdt/CDTMacros.cmake @ONLY)
@@ -150,21 +149,9 @@ install(CODE "
 # -- same relative paths -- it simply keeps everything self-contained under its
 # own root and grows no /usr-level extras.
 #
-# Both files that bake @CDT_ROOT_DIR@ ABSOLUTELY get a variant:
-#   * cdt-config.cmake      -- short-circuits discovery when /opt/wire-cdt exists
-#   * CDTWasmToolchain.cmake -- has no discovery at all; every compiler path is
-#     baked, so it must name /opt/wire-cdt/bin/... to be usable from the tarball.
-# CDTMacros.cmake needs no variant: it consumes the RUNTIME ${CDT_ROOT} that
-# cdt-config resolves, so it is already relocatable.
-#
-# An extraction ANYWHERE ELSE is still handled: cdt-config.cmake.in's
-# relative-discovery fallback walks up from the config file's own location
-# whenever the baked root is not a directory. That fallback is deliberately
-# retained -- do not remove it.
-#
-# Staged only, NOT installed: cmake/cpack-project-config.cmake registers a CPack
-# pre-build hook that swaps these over the staged system-package variants for the
-# TGZ generator alone, so the deb/rpm payload is untouched.
+# Both files resolve the active CDT root from their location and use the
+# configured path as a fallback. The TGZ-only pre-build hook installs the
+# /opt/wire-cdt fallback without affecting the deb and rpm payloads.
 set(CDT_ROOT_DIR "/opt/wire-cdt")
 configure_file(${CMAKE_SOURCE_DIR}/cmake/cdt-config.cmake.in ${CMAKE_BINARY_DIR}/packaging/tgz/lib/cmake/cdt/cdt-config.cmake @ONLY)
 configure_file(${CMAKE_SOURCE_DIR}/cmake/CDTWasmToolchain.cmake.in ${CMAKE_BINARY_DIR}/packaging/tgz/lib/cmake/cdt/CDTWasmToolchain.cmake @ONLY)

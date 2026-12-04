@@ -126,39 +126,18 @@ struct generation_utils {
 
    // --- Ignorable type checks (using clang_wrapper) ---
    static inline bool is_ignorable( const clang::QualType& type ) {
-      auto check = [&](const clang::Type* pt) {
-        if (auto tst = llvm::dyn_cast<clang::TemplateSpecializationType>(pt))
+      if (auto tst = llvm::dyn_cast<clang::TemplateSpecializationType>(type.getTypePtr()))
          if (auto rt = llvm::dyn_cast<clang::RecordType>(tst->desugar()))
             return clang_wrapper::wrap_decl(rt->getDecl()).isSysioIgnore();
-
-         return false;
-      };
-
-      bool is_ignore = false;
-      if ( auto pt = llvm::dyn_cast<clang::ElaboratedType>(type.getTypePtr()) )
-         is_ignore = check(pt->desugar().getTypePtr());
-      else
-         is_ignore = check(type.getTypePtr());
-      return is_ignore;
+      return false;
    }
 
    static inline clang::QualType get_ignored_type( const clang::QualType& type ) {
-      if ( !is_ignorable(type) )
-         return type;
-      auto get = [&](const clang::Type* pt) {
-         if (auto tst = llvm::dyn_cast<clang::TemplateSpecializationType>(pt))
-            if (auto decl = llvm::dyn_cast<clang::RecordType>(tst->desugar()))
-               return clang_wrapper::wrap_decl(decl->getDecl()).isSysioIgnore() ? tst->template_arguments()[0].getAsType() : type;
-         return type;
-      };
-
-      const clang::Type* t;
-      if ( auto pt = llvm::dyn_cast<clang::ElaboratedType>(type.getTypePtr()) ) {
-         t = pt->desugar().getTypePtr();
+      if (is_ignorable(type)) {
+         auto tst = llvm::cast<clang::TemplateSpecializationType>(type.getTypePtr());
+         return tst->template_arguments()[0].getAsType();
       }
-      else
-         t = type.getTypePtr();
-      return get(t);
+      return type;
    }
 
    inline void set_contract_name( const std::string& cn ) { contract_name = cn; }
@@ -327,32 +306,13 @@ struct generation_utils {
 
    // --- Template inspection utilities ---
    inline bool is_template_specialization( const clang::QualType& type, const std::vector<std::string>& names ) {
-      auto check = [&](const clang::Type* pt) {
-         if (auto tst = llvm::dyn_cast<clang::TemplateSpecializationType>(pt)) {
-            if (auto rt = llvm::dyn_cast<clang::RecordType>(tst->desugar())) {
-               if ( names.empty() ) {
-                  return true;
-               } else {
-                  for ( auto name : names ) {
-                     if ( const auto* decl = rt->getDecl() ) {
-                        if (decl->getName().str() == name) {
-                           return true;
-                        }
-                     }
-                  }
-               }
-            }
+      if (auto tst = llvm::dyn_cast<clang::TemplateSpecializationType>(type.getTypePtr())) {
+         if (auto rt = llvm::dyn_cast<clang::RecordType>(tst->desugar())) {
+            const auto name = rt->getDecl()->getName();
+            return names.empty() || std::find(names.begin(), names.end(), name) != names.end();
          }
-        return false;
-      };
-      bool is_specialization = false;
-      if (auto pt = llvm::dyn_cast<clang::ElaboratedType>(type.getTypePtr())) {
-         is_specialization = check(pt->desugar().getTypePtr());
       }
-      else
-         is_specialization = check(type.getTypePtr());
-
-      return is_specialization;
+      return false;
    }
 
    // Returns true when type is a class template specialization in any form, including
@@ -376,32 +336,17 @@ struct generation_utils {
    using template_arg_t = std::variant<clang::QualType, clang::Expr*, llvm::APSInt>;
 
    inline template_arg_t get_template_argument( const clang::QualType& type, int index = 0 ) {
-      template_arg_t ret_val;
-
-      auto resolve = [&](const clang::Type* t) {
-         auto tst = llvm::dyn_cast<clang::TemplateSpecializationType>(t);
-         if (tst) {
-            auto arg = tst->template_arguments()[index];
-            if ( arg.getKind() == clang::TemplateArgument::ArgKind::Type ) {
-               ret_val = arg.getAsType();
-               return;
-            } else if ( arg.getKind() == clang::TemplateArgument::ArgKind::Integral ) {
-               ret_val = arg.getAsIntegral();
-               return;
-            } else if ( arg.getKind() == clang::TemplateArgument::ArgKind::Expression ) {
-               ret_val = arg.getAsExpr();
-               return;
-            }
+      if (auto tst = llvm::dyn_cast<clang::TemplateSpecializationType>(type.getTypePtr())) {
+         const auto arg = tst->template_arguments()[index];
+         switch (arg.getKind()) {
+            case clang::TemplateArgument::Type: return arg.getAsType();
+            case clang::TemplateArgument::Integral: return arg.getAsIntegral();
+            case clang::TemplateArgument::Expression: return arg.getAsExpr();
+            default: break;
          }
-         CDT_INTERNAL_ERROR("Wrong type of template specialization");
-      };
-
-      if (auto pt = llvm::dyn_cast<clang::ElaboratedType>(type.getTypePtr()))
-         resolve(pt->desugar().getTypePtr());
-      else
-         resolve(type.getTypePtr());
-
-      return ret_val;
+      }
+      CDT_INTERNAL_ERROR("Wrong type of template specialization");
+      __builtin_unreachable();
    }
 
    inline std::string get_template_argument_as_string( const clang::QualType& type, int index = 0 ) {
@@ -538,8 +483,7 @@ struct generation_utils {
    }
 
    inline std::string get_template_name( const clang::QualType& type ) {
-      auto pt = llvm::dyn_cast<clang::ElaboratedType>(type.getTypePtr());
-      auto tst = llvm::dyn_cast<clang::TemplateSpecializationType>(pt ? pt->desugar().getTypePtr() : type.getTypePtr());
+      auto tst = llvm::dyn_cast<clang::TemplateSpecializationType>(type.getTypePtr());
       std::string ret = tst->getTemplateName().getAsTemplateDecl()->getName().str()+"_";
       for (int i=0; i < tst->template_arguments().size(); ++i) {
          ret += get_template_argument_as_string(type, i);
@@ -672,8 +616,7 @@ struct generation_utils {
    std::string translate_explicit_nested_type(const clang::QualType& type, int depth = 0){
       std::string ret =  depth > 0 ? "B_" : "";
       bool gottype = false;
-      auto pt = llvm::dyn_cast<clang::ElaboratedType>(type.getTypePtr());
-      if(auto tst = llvm::dyn_cast<clang::TemplateSpecializationType>(pt ? pt->desugar().getTypePtr() : type.getTypePtr())){
+      if(auto tst = llvm::dyn_cast<clang::TemplateSpecializationType>(type.getTypePtr())){
          if(auto rt = llvm::dyn_cast<clang::RecordType>(tst->desugar())){
             if(auto * decl = rt->getDecl()){
                std::string tname = decl->getName().str();
@@ -709,8 +652,7 @@ struct generation_utils {
       }
       else if ( is_template_specialization( type, {"pb"} ) ) {
          // sysio::pb<T> -> "protobuf::package.MessageType"
-         auto pt = llvm::dyn_cast<clang::ElaboratedType>(type.getTypePtr());
-         auto tst = llvm::dyn_cast<clang::TemplateSpecializationType>(pt ? pt->desugar().getTypePtr() : type.getTypePtr());
+         auto tst = llvm::dyn_cast<clang::TemplateSpecializationType>(type.getTypePtr());
          if (tst && tst->template_arguments().size() > 0) {
             auto arg = tst->template_arguments()[0];
             if (arg.getKind() == clang::TemplateArgument::ArgKind::Type) {
@@ -760,8 +702,7 @@ struct generation_utils {
          return replace_in_name("pair_" + t0 + "_" + t1);
       }
       else if ( is_template_specialization( type, {"tuple"} )) {
-         auto pt = llvm::dyn_cast<clang::ElaboratedType>(type.getTypePtr());
-         auto tst = llvm::dyn_cast<clang::TemplateSpecializationType>( pt ? pt->desugar().getTypePtr() : type.getTypePtr() );
+         auto tst = llvm::dyn_cast<clang::TemplateSpecializationType>( type.getTypePtr() );
          std::string ret = "tuple_";
          for (int i=0; i < tst->template_arguments().size(); ++i) {
             ret += get_template_argument_as_string( type, i );
@@ -785,8 +726,7 @@ struct generation_utils {
          return ret;
       }
       else if ( is_template_specialization( type, {} )) {
-         auto pt = llvm::dyn_cast<clang::ElaboratedType>(type.getTypePtr());
-         auto tst = llvm::dyn_cast<clang::TemplateSpecializationType>(pt ? pt->desugar().getTypePtr() : type.getTypePtr() );
+         auto tst = llvm::dyn_cast<clang::TemplateSpecializationType>(type.getTypePtr() );
          std::string ret = tst->getTemplateName().getAsTemplateDecl()->getName().str()+"_";
          for (int i=0; i < tst->template_arguments().size(); ++i) {
             ret += get_template_argument_as_string(type,i);
@@ -887,16 +827,12 @@ struct generation_utils {
    inline std::string get_type_alias_string( const clang::QualType& t ) {
       if (auto dt = llvm::dyn_cast<clang::TypedefType>(t.getTypePtr()))
          return get_type(dt->desugar());
-      else if (auto dt = llvm::dyn_cast<clang::ElaboratedType>(t.getTypePtr()))
-         return get_type_alias_string(dt->desugar());
       return get_type(t);
    }
 
    inline std::vector<clang::QualType> get_type_alias( const clang::QualType& t ) {
       if (auto dt = llvm::dyn_cast<clang::TypedefType>(t.getTypePtr()))
          return {dt->desugar()};
-      else if (auto dt = llvm::dyn_cast<clang::ElaboratedType>(t.getTypePtr()))
-         return get_type_alias(dt->desugar());
       return {};
    }
 
@@ -929,8 +865,7 @@ struct generation_utils {
       if(std::count (tstr.begin(), tstr.end(), '<') < 2) return false;
 
       if (is_template_specialization( t, {"vector", "set", "deque", "list", "map", "pair","tuple", "array","variant", "optional"} )) {
-         auto pt = llvm::dyn_cast<clang::ElaboratedType>(t.getTypePtr());
-         auto tst = llvm::dyn_cast<clang::TemplateSpecializationType>(pt ? pt->desugar().getTypePtr() : t.getTypePtr());
+         auto tst = llvm::dyn_cast<clang::TemplateSpecializationType>(t.getTypePtr());
          for(int i = 0; i < tst->template_arguments().size(); ++i){
             if (!is_primitive_eventually( std::get<clang::QualType>(get_template_argument(t, i)) )) return true;
          }
@@ -946,18 +881,6 @@ struct generation_utils {
    inline bool is_tuple(const clang::QualType& t) {
       constexpr std::string_view test_str = "tuple<";
       return t.getAsString().substr(0, test_str.size()) == test_str;
-   }
-
-   inline clang::QualType get_nested_type(const clang::QualType& t) {
-      if (auto pt = llvm::dyn_cast<clang::ElaboratedType>(t.getTypePtr())) {
-         if (auto tst = llvm::dyn_cast<clang::TemplateSpecializationType>(pt->desugar().getTypePtr())) {
-            if (auto rt = llvm::dyn_cast<clang::ElaboratedType>(tst->desugar())) {
-               return tst->desugar();
-            }
-         }
-      }
-      CDT_INTERNAL_ERROR("Tried to get a nested template type of a template not containing one");
-      __builtin_unreachable();
    }
 
    // --- Write host function checks ---

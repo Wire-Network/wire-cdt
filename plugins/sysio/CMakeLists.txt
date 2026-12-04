@@ -11,6 +11,7 @@ function(add_clang_plugin name src)
   set_target_properties(${name} PROPERTIES
     CXX_STANDARD 17
     CXX_STANDARD_REQUIRED ON
+    SUFFIX "${CMAKE_SHARED_LIBRARY_SUFFIX}"
     LIBRARY_OUTPUT_DIRECTORY ${CDT_TOOLS_BIN_DIR})
 
   if(APPLE)

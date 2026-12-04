@@ -12,12 +12,12 @@
       "generator": "Ninja",
       "toolchainFile": "${sourceDir}/vcpkg/scripts/buildsystems/vcpkg.cmake",
       "environment": {
-        "CC": "/usr/bin/clang-18",
-        "CXX": "/usr/bin/clang++-18"
+        "CC": "/usr/bin/clang-23",
+        "CXX": "/usr/bin/clang++-23"
       },
       "cacheVariables": {
-        "CMAKE_C_COMPILER": "/usr/bin/clang-18",
-        "CMAKE_CXX_COMPILER": "/usr/bin/clang++-18",
+        "CMAKE_C_COMPILER": "/usr/bin/clang-23",
+        "CMAKE_CXX_COMPILER": "/usr/bin/clang++-23",
         "ENABLE_TESTS": "ON",
         "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
         "VCPKG_BUILD_TYPE": "Release"
@@ -25,7 +25,7 @@
     },
     {
       "name": "debug-cdt",
-      "displayName": "Debug CDT (clang-18, Ninja, vcpkg)",
+      "displayName": "Debug CDT (clang-23, Ninja, vcpkg)",
       "description": "Debug CDT build matching //wire-cdt:build with WIRE_BUILD_TYPE=Debug (the Bazel default). vcpkg ports always build Release.",
       "inherits": "base-cdt",
       "binaryDir": "${sourceDir}/build/debug",
@@ -35,7 +35,7 @@
     },
     {
       "name": "release-cdt",
-      "displayName": "Release CDT (clang-18, Ninja, vcpkg)",
+      "displayName": "Release CDT (clang-23, Ninja, vcpkg)",
       "description": "Release CDT build matching //wire-cdt:build with WIRE_BUILD_TYPE=Release. vcpkg ports always build Release.",
       "inherits": "base-cdt",
       "binaryDir": "${sourceDir}/build/release",

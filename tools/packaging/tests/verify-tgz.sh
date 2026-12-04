@@ -1,14 +1,22 @@
 #!/bin/sh
 # S1 gate: portable toolchain tarball layout.
-# Usage: verify-tgz.sh [--no-service] <tarball>
+# Usage: verify-tgz.sh [--no-service] [--run] <tarball>
 #
 # --no-service additionally asserts the archive carries NO Linux service
 # payload (systemd unit / tmpfiles.d fragment / logrotate policy). It is the
 # mode used for the macOS tarball, where such files would be dead weight.
 set -e
 no_service=0
-if [ "$1" = "--no-service" ]; then no_service=1; shift; fi
-t="$1"
+run_runtime=0
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --no-service) no_service=1 ;;
+        --run) run_runtime=1 ;;
+        *) break ;;
+    esac
+    shift
+done
+t="${1:-}"
 [ -f "$t" ] || { echo "S1 FAIL: tarball not found: $t"; exit 1; }
 fail() { echo "S1 FAIL: $1"; exit 1; }
 list=$(tar tzf "$t")
@@ -19,7 +27,7 @@ bad=$(echo "$list" | grep -v '^wire-cdt/' || true)
 # cdt-cc is the C driver -- as load-bearing as cdt-cpp (CDTWasmToolchain.cmake
 # names it for both CMAKE_C_COMPILER and CMAKE_ASM_COMPILER), so its absence
 # breaks every contract build that compiles a .c or .s.
-for f in bin/cdt-cc bin/cdt-cpp bin/cdt-protoc bin/cdt-protoc-gen-zpp lib/cmake/cdt/cdt-config.cmake lib/cmake/cdt/CDTWasmToolchain.cmake lib/libsysio.a licenses/cdt.license cdt.imports; do
+for f in bin/cdt-cc bin/cdt-cpp bin/cdt-protoc bin/cdt-protoc-gen-zpp bin/clang bin/wasm-ld lib/clang/23/include/stddef.h lib/cmake/cdt/cdt-config.cmake lib/cmake/cdt/CDTWasmToolchain.cmake lib/libsysio.a licenses/cdt.license licenses/llvm/runtime-manifest.txt cdt.imports; do
     echo "$list" | grep -qx "wire-cdt/$f" || fail "missing wire-cdt/$f"
 done
 # The cdt-* aliases installed as SYMLINKS onto their sysio-* counterparts
@@ -77,10 +85,12 @@ done
 # (see cmake/cpack-tgz-toolchain-root.cmake, which performs the swap).
 cfg="$x/wire-cdt/lib/cmake/cdt/cdt-config.cmake"
 tc="$x/wire-cdt/lib/cmake/cdt/CDTWasmToolchain.cmake"
-grep -q 'IS_DIRECTORY "/opt/wire-cdt"' "$cfg" \
+grep -Fq 'set(CDT_ROOT "/opt/wire-cdt")' "$cfg" \
     || fail "cdt-config.cmake does not bake CDT_ROOT_DIR=/opt/wire-cdt"
-grep -q '"/opt/wire-cdt/bin/cdt-cpp"' "$tc" \
-    || fail "CDTWasmToolchain.cmake does not bake /opt/wire-cdt compiler paths"
+grep -Fq 'set(_CDT_TOOLCHAIN_ROOT "/opt/wire-cdt")' "$tc" \
+    || fail "CDTWasmToolchain.cmake does not set the /opt/wire-cdt fallback"
+grep -Fq 'set(CMAKE_CXX_COMPILER "${_CDT_TOOLCHAIN_ROOT}/bin/cdt-cpp")' "$tc" \
+    || fail "CDTWasmToolchain.cmake does not use the resolved toolchain root"
 # No packaged artifact may reference /usr/cdt, and the tarball must not ship the
 # deb/rpm (/usr-baked) config either.
 grep -q '/usr/cdt' "$cfg" "$tc" && fail "tarball cmake files reference /usr/cdt"
@@ -94,13 +104,13 @@ grep -q '/usr/cdt' "$cfg" "$tc" && fail "tarball cmake files reference /usr/cdt"
 # Kept as a FUNCTION so the self-test below exercises the exact expression the
 # gate uses; a self-test against a re-typed copy of the pattern would prove
 # nothing about the gate itself.
-usr_baked_config() { grep -q 'IS_DIRECTORY "/usr' "$1"; }
+usr_baked_config() { grep -q 'set(CDT_ROOT "/usr' "$1"; }
 # SELF-TEST -- the guard must FIRE on a system-variant file and stay SILENT on a
 # portable one. Without this, a future edit could re-break the pattern and the
 # gate would once again pass by never matching anything.
 st=$(mktemp -d); trap 'rm -rf "$x" "$st"' EXIT
-printf 'if(IS_DIRECTORY "/usr/lib/cdt")\n' > "$st/system.cmake"
-printf 'if(IS_DIRECTORY "/opt/wire-cdt")\n' > "$st/portable.cmake"
+printf 'set(CDT_ROOT "/usr/lib/cdt")\n' > "$st/system.cmake"
+printf 'set(CDT_ROOT "/opt/wire-cdt")\n' > "$st/portable.cmake"
 usr_baked_config "$st/system.cmake" \
     || fail "self-test: the /usr-baked guard does NOT fire on a /usr/lib/cdt-baked config (the gate is dead)"
 usr_baked_config "$st/portable.cmake" \
@@ -111,5 +121,16 @@ usr_baked_config "$cfg" \
 # other than /opt still resolves CDT_ROOT from the config file's own location.
 grep -q 'PREFIX_CANDIDATES' "$cfg" \
     || fail "cdt-config.cmake lost its relative-discovery fallback"
+
+if [ "$run_runtime" = "1" ]; then
+    here=$(cd "$(dirname "$0")" && pwd)
+    if [ "$(uname -s)" = "Darwin" ]; then
+        sh "$here/verify-runtime.sh" "$x/wire-cdt"
+    else
+        docker run --rm -v "$x/wire-cdt:/cdt:ro" -v "$here/verify-runtime.sh:/verify-runtime.sh:ro" \
+            ubuntu:24.04 sh -ec 'apt-get update -qq && apt-get install -y -qq cmake libcurl4t64 &&
+                sh /verify-runtime.sh /cdt'
+    fi
+fi
 
 echo "S1 PASS: $t"

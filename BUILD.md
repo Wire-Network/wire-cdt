@@ -26,9 +26,12 @@ git submodule update --init --recursive
 
 ## Install Dependencies
 
-Wire CDT builds with Clang, CMake, Ninja, and vcpkg. The Ubuntu 24.04 CI builder uses the LLVM 18 packages from the `apt.llvm.org` Noble repository; using the same Linux toolchain locally keeps vcpkg binary-cache ABI keys aligned with CI. The Ubuntu 26.04 CI builder uses the distribution's Clang 21. The macOS CI builder uses the Xcode Command Line Tools on Apple Silicon.
+Wire CDT builds with Clang, CMake, Ninja, and vcpkg. Both Ubuntu builders use
+LLVM 23.1 packages from `apt.llvm.org`. The macOS builder uses Homebrew LLVM and
+LLD with the Xcode Command Line Tools. Using the same host compiler locally
+keeps vcpkg binary-cache ABI keys aligned with CI.
 
-### Ubuntu 24.04 x86_64
+### Ubuntu 24.04 and 26.04 x86_64
 
 ```bash
 sudo apt-get update
@@ -51,6 +54,7 @@ sudo apt-get install -y \
   libxml2-dev \
   libzstd-dev \
   ninja-build \
+  patchelf \
   python3 \
   python3-dev \
   python3-numpy \
@@ -63,71 +67,20 @@ sudo apt-get install -y \
   zstd
 ```
 
-Add the LLVM 18 Noble package source and install Clang 18:
+Install LLVM 23.1 from the LLVM APT feed for the host's Ubuntu release.
 
 ```bash
-sudo wget -qO /etc/apt/trusted.gpg.d/apt.llvm.org.asc https://apt.llvm.org/llvm-snapshot.gpg.key
-echo "deb http://apt.llvm.org/noble/ llvm-toolchain-noble-18 main" | \
-  sudo tee /etc/apt/sources.list.d/llvm-toolchain-noble-18.list
-
+. /etc/os-release
+sudo wget -qO /usr/share/keyrings/apt-llvm.asc https://apt.llvm.org/llvm-snapshot.gpg.key
+printf 'deb [signed-by=/usr/share/keyrings/apt-llvm.asc] https://apt.llvm.org/%s/ llvm-toolchain-%s-23 main\n' \
+  "$VERSION_CODENAME" "$VERSION_CODENAME" | sudo tee /etc/apt/sources.list.d/apt-llvm.list
 sudo apt-get update
-sudo apt-get install -y \
-  clang-18 \
-  clang-tools-18 \
-  lld-18 \
-  libclang-18-dev \
-  libclang-common-18-dev \
-  libclang-cpp18 \
-  libclang-rt-18-dev \
-  libclang1-18 \
-  libllvm18 \
-  llvm-18 \
-  llvm-18-dev \
-  llvm-18-linker-tools \
-  llvm-18-runtime \
-  llvm-18-tools
+sudo apt-get install -y -t "llvm-toolchain-$VERSION_CODENAME-23" \
+  clang-23 llvm-23-dev libclang-23-dev libclang-rt-23-dev lld-23
 ```
 
-Optional Python helper:
-
-```bash
-python3 -m pip install pygments
-```
-
-### Ubuntu 26.04 x86_64
-
-Clang 21 comes from the Ubuntu archive; no extra package source is needed.
-
-```bash
-sudo apt-get update
-sudo apt-get install -y \
-  build-essential \
-  ccache \
-  clang-21 \
-  clang-tools-21 \
-  cmake \
-  curl \
-  file \
-  git \
-  jq \
-  libcurl4-openssl-dev \
-  libedit-dev \
-  libffi-dev \
-  libgmp-dev \
-  libncurses-dev \
-  libssl-dev \
-  libxml2-dev \
-  libzstd-dev \
-  ninja-build \
-  python3 \
-  python3-dev \
-  python3-numpy \
-  unzip \
-  wget \
-  zip \
-  zlib1g-dev \
-  zstd
-```
+CMake requires matching stable LLVM, Clang, and LLD 23.1.x packages. Tagged CI
+builds use `CDT_REQUIRE_RELEASE_LLVM=ON` to check the selected release patch.
 
 ### macOS Apple Silicon
 
@@ -141,13 +94,14 @@ brew install \
   cmake \
   git \
   ninja \
+  llvm@23 \
+  lld@23 \
   python
 ```
 
 Wire CDT macOS host binaries are built for Apple Silicon and dynamically link
-against the system libc++ provided by the installed Xcode Command Line Tools.
-Use macOS 11.0 or newer with current Command Line Tools when building or running
-the macOS CDT tools.
+against the system libc++. Use current Xcode Command Line Tools and a macOS
+version supported by the LLVM and LLD bottles used to build the release.
 
 ## Bootstrap vcpkg
 
@@ -161,11 +115,11 @@ From the repository root:
 
 From the repository root:
 
-### Ubuntu 24.04 x86_64
+### Ubuntu 24.04 and 26.04 x86_64
 
 ```bash
-export CC=/usr/bin/clang-18
-export CXX=/usr/bin/clang++-18
+export CC=/usr/bin/clang-23
+export CXX=/usr/bin/clang++-23
 export CMAKE_MAKE_PROGRAM=/usr/bin/ninja
 export VCPKG_TARGET_TRIPLET=x64-linux-release
 export VCPKG_HOST_TRIPLET=x64-linux-release
@@ -182,32 +136,33 @@ cmake -B build -S . -G Ninja \
   -DVCPKG_OVERLAY_TRIPLETS="$VCPKG_OVERLAY_TRIPLETS"
 ```
 
-### Ubuntu 26.04 x86_64
+For an LLVM package extraction under your home directory, retain the packages'
+`usr/lib` and `usr/share/doc` layout. Download the LLVM packages above and their
+matching LLVM dependencies using `apt-get download`, then extract the `.deb`
+files under one root with `dpkg-deb -x`. Before configuring a fresh build
+directory, point the build at that prefix.
 
 ```bash
-export CC=/usr/bin/clang-21
-export CXX=/usr/bin/clang++-21
-export CMAKE_MAKE_PROGRAM=/usr/bin/ninja
-export VCPKG_TARGET_TRIPLET=x64-linux-release
-export VCPKG_HOST_TRIPLET=x64-linux-release
-export VCPKG_OVERLAY_TRIPLETS="$PWD/.github/vcpkg-triplets"
-
-cmake -B build -S . -G Ninja \
-  -DCMAKE_C_COMPILER="$CC" \
-  -DCMAKE_CXX_COMPILER="$CXX" \
-  -DCMAKE_MAKE_PROGRAM="$CMAKE_MAKE_PROGRAM" \
-  -DCMAKE_TOOLCHAIN_FILE="$PWD/vcpkg/scripts/buildsystems/vcpkg.cmake" \
-  -DCMAKE_BUILD_TYPE=Release \
-  -DVCPKG_TARGET_TRIPLET="$VCPKG_TARGET_TRIPLET" \
-  -DVCPKG_HOST_TRIPLET="$VCPKG_HOST_TRIPLET" \
-  -DVCPKG_OVERLAY_TRIPLETS="$VCPKG_OVERLAY_TRIPLETS"
+llvm_root="$HOME/.local/opt/llvm-23"
+llvm_prefix="$llvm_root/usr/lib/llvm-23"
+multiarch="$(dpkg-architecture -qDEB_HOST_MULTIARCH)"
+export LD_LIBRARY_PATH="$llvm_prefix/lib:$llvm_root/usr/lib/$multiarch${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export CC="$llvm_prefix/bin/clang"
+export CXX="$llvm_prefix/bin/clang++"
 ```
+
+Use the same Ubuntu CMake command with these compiler paths and add
+`-DLLVM_DIR="$llvm_prefix/lib/cmake/llvm"` and
+`-DClang_DIR="$llvm_prefix/lib/cmake/clang"`. Set `CDT_PATCHELF` to the full
+executable path if PatchELF is also installed outside the system paths.
 
 ### macOS Apple Silicon
 
 ```bash
-export CC="$(xcrun --find clang)"
-export CXX="$(xcrun --find clang++)"
+llvm_prefix="$(brew --prefix llvm@23)"
+lld_prefix="$(brew --prefix lld@23)"
+export CC="$llvm_prefix/bin/clang"
+export CXX="$llvm_prefix/bin/clang++"
 export CMAKE_MAKE_PROGRAM="$(command -v ninja)"
 export VCPKG_TARGET_TRIPLET=arm64-osx-release
 export VCPKG_HOST_TRIPLET=arm64-osx-release
@@ -216,6 +171,9 @@ export VCPKG_OVERLAY_TRIPLETS="$PWD/.github/vcpkg-triplets"
 cmake -B build -S . -G Ninja \
   -DCMAKE_C_COMPILER="$CC" \
   -DCMAKE_CXX_COMPILER="$CXX" \
+  -DLLVM_DIR="$llvm_prefix/lib/cmake/llvm" \
+  -DClang_DIR="$llvm_prefix/lib/cmake/clang" \
+  -DCDT_LLD_BIN_DIR="$lld_prefix/bin" \
   -DCMAKE_MAKE_PROGRAM="$CMAKE_MAKE_PROGRAM" \
   -DCMAKE_TOOLCHAIN_FILE="$PWD/vcpkg/scripts/buildsystems/vcpkg.cmake" \
   -DCMAKE_BUILD_TYPE=Release \
@@ -251,8 +209,8 @@ After building Wire Sysio, point CMake at its package config and enable integrat
 
 ```bash
 export sysio_DIR=/path/to/wire-sysio/build/lib/cmake/sysio
-export CC=/usr/bin/clang-18
-export CXX=/usr/bin/clang++-18
+export CC=/usr/bin/clang-23
+export CXX=/usr/bin/clang++-23
 export CMAKE_MAKE_PROGRAM=/usr/bin/ninja
 export VCPKG_TARGET_TRIPLET=x64-linux-release
 export VCPKG_HOST_TRIPLET=x64-linux-release
@@ -336,7 +294,7 @@ running `gen_native_dispatch.py` under `python3`.
 
 
 The deb and the rpm use the **distro-toolchain layout** — the same shape
-Debian and Fedora use for a bundled compiler (`/usr/lib/llvm-18/…`):
+Debian and Fedora use for a bundled compiler (`/usr/lib/llvm-23/…`):
 
 | Path | Contents |
 |---|---|
@@ -385,10 +343,8 @@ find_package(cdt REQUIRED)   # nothing else needed with the deb/rpm installed
 
 `wire-cdt-<version>-<arch>.tar.gz` (`<arch>` is `x86_64` on Linux,
 `macos-arm64` on Apple Silicon) is a **relocatable** toolchain tree rooted at
-`wire-cdt/`. Its **default install location is `/opt`** — extracted there the
-root directory lands on exactly `/opt/wire-cdt`, which is the path its packaged
-CMake files bake. No root beyond write access to `/opt`, no package manager, and
-it coexists with a deb/rpm install (which lives at `/usr`, a different prefix):
+`wire-cdt/`. Its default location is `/opt/wire-cdt`. The tarball can also be extracted into a
+user-writable directory and used alongside a system CDT installation.
 
 ```bash
 sudo mkdir -p /opt
@@ -419,29 +375,18 @@ cmake -B build -S . -DCMAKE_PREFIX_PATH=/opt/wire-cdt
 cmake -B build -S . -Dcdt_DIR=/opt/wire-cdt/lib/cmake/cdt
 ```
 
-The toolchain file works straight out of the tarball too, because it bakes the
-same `/opt/wire-cdt` root:
+Pass the toolchain file from the extracted directory to CMake.
 
 ```bash
 cmake -B build -S . \
   -DCMAKE_TOOLCHAIN_FILE=/opt/wire-cdt/lib/cmake/cdt/CDTWasmToolchain.cmake
 ```
 
-**Extracting somewhere other than `/opt`** still works through
-`find_package(cdt)`: the tarball's `lib/cmake/cdt/cdt-config.cmake` falls back to
-discovering `CDT_ROOT` **relative to its own location** whenever the baked
-`/opt/wire-cdt` is not a directory, so it resolves to wherever you extracted it.
-`cdt-config.cmake` then puts that tree on `CMAKE_MODULE_PATH` and pulls in
-`CDTMacros`, which resolves every path through the discovered `CDT_ROOT`.
-`CDTWasmToolchain.cmake` has no discovery of its own — every compiler path in it
-is absolute — so a non-`/opt` extraction must go through `find_package(cdt)`
-rather than the toolchain file.
-
-The deb/rpm copies of both files bake `/usr/lib/cdt` instead. **Both packaged
-roots are applied at package time only**, by a CPack pre-build hook per
-generator — `cmake/cpack-system-layout.cmake` for the deb/rpm, and
-`cmake/cpack-tgz-toolchain-root.cmake` for the tarball. A plain
-`cmake --install` never sees either of them; see below.
+Both `find_package(cdt)` and the toolchain file resolve the CDT tree relative
+to their own location, so you can extract the tarball into any directory.
+Clang, LLD, the LLVM runtime libraries, and Clang resource headers are bundled.
+The Linux tarball uses the host glibc, C++ runtime, and `libcurl.so.4`
+(`libcurl4t64` on these Ubuntu releases).
 
 ### CMake Install
 
