@@ -21,9 +21,9 @@ namespace sysio {
 
       /// The actions the chain handles itself when they are sent to `system_account`: its native actions, and
       /// `onblock`, which it sends at the start of every block.
-      inline constexpr std::array<name, 8> chain_actions = {
+      inline constexpr std::array<name, 9> chain_actions = {
          "newaccount"_n, "setcode"_n, "setabi"_n, "updateauth"_n, "deleteauth"_n, "linkauth"_n, "unlinkauth"_n,
-         "onblock"_n
+         "retireacct"_n, "onblock"_n
       };
 
       /// The error code a dispatcher fails an action with when the contract does not define the action's name.
@@ -38,8 +38,9 @@ namespace sysio {
     *
     * @ingroup dispatcher
     * @details These are the chain's native actions (`newaccount`, `setcode`, `setabi`, `updateauth`, `deleteauth`,
-    * `linkauth`, `unlinkauth`) and `onblock`, which the chain sends to `sysio` at the start of every block. A
-    * contract deployed on `sysio` need not define them. No other receiver and no other action name qualifies.
+    * `linkauth`, `unlinkauth`, `retireacct`) and `onblock`, which the chain sends to `sysio` at the start of every
+    * block. A contract deployed on `sysio` need not define them. No other receiver and no other action name
+    * qualifies.
     *
     * @param receiver - The account the action was dispatched to
     * @param action - The action's name
