@@ -6,7 +6,7 @@
 
 #include <stdint.h>
 #include <stdbool.h>
-#include <wchar.h>
+#include <stddef.h>
 
 /**
  *  @defgroup c_types

@@ -124,12 +124,14 @@ static_assert(is_chain_action("sysio"_n, "updateauth"_n));
 static_assert(is_chain_action("sysio"_n, "deleteauth"_n));
 static_assert(is_chain_action("sysio"_n, "linkauth"_n));
 static_assert(is_chain_action("sysio"_n, "unlinkauth"_n));
+static_assert(is_chain_action("sysio"_n, "retireacct"_n));
 static_assert(is_chain_action("sysio"_n, "onblock"_n));
 static_assert(!is_chain_action("sysio"_n, "transfer"_n));
 static_assert(!is_chain_action("sysio"_n, "onerror"_n));
 static_assert(!is_chain_action("sysio"_n, name{}));
 static_assert(!is_chain_action("sysio.token"_n, "onblock"_n));
 static_assert(!is_chain_action("test"_n, "setcode"_n));
+static_assert(!is_chain_action("sysio.token"_n, "retireacct"_n));
 static_assert(!is_chain_action(name{}, "onblock"_n));
 
 SYSIO_TEST_BEGIN(check_action_data_consumed_test)
@@ -157,7 +159,7 @@ SYSIO_TEST_END
 SYSIO_TEST_BEGIN(reject_undefined_action_test)
    // Returns for the chain's own actions on `sysio`.
    for (const name action : {"newaccount"_n, "setcode"_n, "setabi"_n, "updateauth"_n, "deleteauth"_n, "linkauth"_n,
-                             "unlinkauth"_n, "onblock"_n}) {
+                             "unlinkauth"_n, "retireacct"_n, "onblock"_n}) {
       reject_undefined_action(system_account, action);
    }
 
@@ -276,6 +278,7 @@ SYSIO_TEST_BEGIN(dispatch_undefined_action_test)
    // On `sysio`, an action the chain handles itself needs no handler.
    dispatch(system_account, "onblock"_n);
    dispatch(system_account, "newaccount"_n);
+   dispatch(system_account, "retireacct"_n);
    CHECK_EQUAL(observed.called, false);
 
    // A notification of another contract's action reaches no handler under SYSIO_DISPATCH.
