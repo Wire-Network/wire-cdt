@@ -52,23 +52,23 @@ class [[sysio::contract]] simple_tests : public contract {
       [[sysio::on_notify("sysio.token::transfer")]]
       void on_transfer(name from, name to, asset quant, std::string memo) {
          check(get_first_receiver() == "sysio.token"_n, "should be sysio.token");
-         print_f("On notify : % % % %", from, to, quant, memo);
+         print_fmt("On notify : {} {} {} {}", from, to, quant, memo);
       }
 
       [[sysio::on_notify("*::transfer")]] 
       void on_transfer2(name from, name to, asset quant, std::string memo) {
          check(get_first_receiver() != "sysio.token"_n, "should not be sysio.token");
-         print_f("On notify 2 : % % % %", from, to, quant, memo);
+         print_fmt("On notify 2 : {} {} {} {}", from, to, quant, memo);
       }
 
       [[sysio::on_notify("*::transfer2")]] 
       void on_transfer3(name from, name to, asset quant, std::string memo) {
-         print_f("On notify 3 : % % % %", from, to, quant, memo);
+         print_fmt("On notify 3 : {} {} {} {}", from, to, quant, memo);
       }
 };
 
 extern "C" bool pre_dispatch(name self, name original_receiver, name action) {
-   print_f("pre_dispatch : % % %\n", self, original_receiver, action);
+   print_fmt("pre_dispatch : {} {} {}\n", self, original_receiver, action);
    name nm;
    read_action_data((char*)&nm, sizeof(nm));
    if (nm == "quit"_n) {
@@ -78,7 +78,7 @@ extern "C" bool pre_dispatch(name self, name original_receiver, name action) {
 }
 
 extern "C" void post_dispatch(name self, name original_receiver, name action) {
-   print_f("post_dispatch : % % %\n", self, original_receiver, action);
+   print_fmt("post_dispatch : {} {} {}\n", self, original_receiver, action);
    std::set<name> valid_actions = {"test1"_n, "test2"_n, "test4"_n, "test5"_n};
    check(valid_actions.count(action) == 0, "valid action should have dispatched");
    check(self == "sysio"_n, "should only be sysio for action failures");

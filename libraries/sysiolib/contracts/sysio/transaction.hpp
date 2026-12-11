@@ -14,22 +14,10 @@ namespace sysio {
    namespace internal_use_do_not_use {
       extern "C" {
          __attribute__((sysio_wasm_import))
-         size_t read_transaction(char*, size_t);
+         uint32_t read_transaction( char* buffer, uint32_t size );
 
          __attribute__((sysio_wasm_import))
-         size_t transaction_size();
-
-         __attribute__((sysio_wasm_import))
-         int tapos_block_num();
-
-         __attribute__((sysio_wasm_import))
-         int tapos_block_prefix();
-
-         __attribute__((sysio_wasm_import))
-         uint32_t expiration();
-
-         __attribute__((sysio_wasm_import))
-         int get_action( uint32_t, uint32_t, char*, size_t);
+         int32_t get_action( uint32_t index, char* buffer, uint32_t size );
       }
    }
 
@@ -118,77 +106,36 @@ namespace sysio {
     *  Retrieve the indicated action from the active transaction.
     *
     *  @ingroup transaction
-    *  @param type - 0 for context free action, 1 for action
-    *  @param index - the index of the requested action
+    *  @param index - the index of the requested action; an index out of range fails the action
     *  @return the indicated action
     */
-   inline action get_action( uint32_t type, uint32_t index ) {
+   inline action get_action( uint32_t index ) {
       constexpr size_t max_stack_buffer_size = 512;
-      int s = internal_use_do_not_use::get_action( type, index, nullptr, 0 );
-      sysio::check( s > 0, "get_action size failed" );
-      size_t size = static_cast<size_t>(s);
-      char* buffer = (char*)( max_stack_buffer_size < size ? malloc(size) : alloca(size) );
-      auto size2 = internal_use_do_not_use::get_action( type, index, buffer, size );
-      sysio::check( size == static_cast<size_t>(size2), "get_action failed" );
-      return sysio::unpack<sysio::action>( buffer, size );
+      const int32_t s = internal_use_do_not_use::get_action( index, nullptr, 0 );
+      sysio::check( s > 0, "get_action: action index out of range" );
+      const size_t size = static_cast<size_t>(s);
+      const bool on_heap = max_stack_buffer_size < size;
+      char* buffer = static_cast<char*>( on_heap ? malloc(size) : alloca(size) );
+      sysio::check( buffer != nullptr, "get_action: buffer allocation failed" );
+      const int32_t size2 = internal_use_do_not_use::get_action( index, buffer, size );
+      sysio::check( size2 >= 0 && size == static_cast<size_t>(size2), "get_action: inconsistent action size" );
+      action act = sysio::unpack<sysio::action>( buffer, size );
+      if ( on_heap )
+         free( buffer );
+      return act;
    }
 
    /**
     *  Access a copy of the currently executing transaction.
     *
+    *  A `sz` of 0 queries the size; a `sz` smaller than the packed transaction receives its first `sz` bytes.
+    *
     *  @ingroup transaction
-    *  @return the currently executing transaction
+    *  @param ptr - buffer for the packed transaction
+    *  @param sz - size of `ptr`, in bytes
+    *  @return the full size of the packed transaction, whatever `sz` is
     */
-   inline size_t read_transaction(char* ptr, size_t sz) {
+   inline uint32_t read_transaction( char* ptr, uint32_t sz ) {
       return internal_use_do_not_use::read_transaction( ptr, sz );
-   }
-
-   /**
-    *  Gets the size of the currently executing transaction.
-    *
-    *  @ingroup transaction
-    *  @return size of the currently executing transaction
-    */
-   inline size_t transaction_size() {
-      return internal_use_do_not_use::transaction_size();
-   }
-
-   /**
-    *  Gets the block number used for TAPOS on the currently executing transaction.
-    *
-    *  @ingroup transaction
-    *  @return block number used for TAPOS on the currently executing transaction
-    *  Example:
-    *  @code
-    *  int tbn = tapos_block_num();
-    *  @endcode
-    */
-   inline int tapos_block_num() {
-      return internal_use_do_not_use::tapos_block_num();
-   }
-
-   /**
-    *  Gets the block prefix used for TAPOS on the currently executing transaction.
-    *
-    *  @ingroup transaction
-    *  @return block prefix used for TAPOS on the currently executing transaction
-    *  Example:
-    *  @code
-    *  int tbp = tapos_block_prefix();
-    *  @endcode
-    */
-   inline int tapos_block_prefix() {
-      return internal_use_do_not_use::tapos_block_prefix();
-   }
-
-   /**
-    *  Gets the expiration of the currently executing transaction.
-    *
-    *  @ingroup transaction
-    *  @brief Gets the expiration of the currently executing transaction.
-    *  @return expiration of the currently executing transaction in seconds since Unix epoch
-    */
-   inline uint32_t expiration() {
-      return internal_use_do_not_use::expiration();
    }
 }

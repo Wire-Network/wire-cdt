@@ -12,23 +12,6 @@
 sysio::cdt::output_stream std_out;
 sysio::cdt::output_stream std_err;
 
-namespace {
-   void print_hex_bytes(const void* data, size_t len) {
-      constexpr char hex_characters[] = "0123456789abcdef";
-      const auto* bytes = static_cast<const uint8_t*>(data);
-      std::string output;
-      output.reserve(2 + len * 2);
-      output += "0x";
-
-      for (size_t i = 0; i < len; ++i) {
-         output += hex_characters[bytes[i] >> 4];
-         output += hex_characters[bytes[i] & 0x0f];
-      }
-
-      prints(output.c_str());
-   }
-}
-
 extern "C" {
    int main(int, char**);
    char* _mmap();
@@ -56,7 +39,7 @@ extern "C" {
 
    size_t _grow_memory(size_t size) {
       if ((___heap_ptr + (size*64*1024)) > (___heap_ptr + 100*1024*1024))
-         sysio_assert(false, "__builtin_wasm_grow_memory");
+         sysio::check(false, "__builtin_wasm_grow_memory");
       ___heap_ptr += (size*64*1024);
       return ++___pages;
    }
@@ -101,85 +84,11 @@ extern "C" {
       ___has_failed = false;
       ___earlier_unit_test_has_failed = false;
 
-      // preset the print functions
-      intrinsics::set_intrinsic<intrinsics::prints_l>([](const char* cs, uint32_t l) {
-            _prints_l(cs, l, sysio::cdt::output_stream_kind::std_out);
-         });
-      intrinsics::set_intrinsic<intrinsics::prints>([](const char* cs) {
-            _prints(cs, sysio::cdt::output_stream_kind::std_out);
-         });
-      intrinsics::set_intrinsic<intrinsics::printi>([](int64_t v) {
-            char buff[32] = {};
-            snprintf(buff, sizeof(buff), "%lli", v);
-            prints(buff);
-         });
-      intrinsics::set_intrinsic<intrinsics::printui>([](uint64_t v) {
-            char buff[32] = {};
-            snprintf(buff, sizeof(buff), "%llu", v);
-            prints(buff);
-         });
-      intrinsics::set_intrinsic<intrinsics::printi128>([](const int128_t* v) {
-            print_hex_bytes(v, sizeof(*v));
-         });
-      intrinsics::set_intrinsic<intrinsics::printui128>([](const uint128_t* v) {
-            print_hex_bytes(v, sizeof(*v));
-         });
-      intrinsics::set_intrinsic<intrinsics::printsf>([](float v) {
-            char buff[512] = {0};
-            std::string ret = std::to_string((int)v);
-            memcpy(buff, ret.c_str(), ret.size());
-            v -= (int)v;
-            buff[ret.size()] = '.';
-            size_t size = ret.size();
-            for (size_t i=size+1; i < size+10; i++) {
-               v *= 10;
-               buff[i] = ((int)v)+'0';
-               v -= (int)v;
-            }
-            prints(buff);
-         });
-      intrinsics::set_intrinsic<intrinsics::printdf>([](double v) {
-            char buff[512] = {0};
-            std::string ret = std::to_string((long)v);
-            memcpy(buff, ret.c_str(), ret.size());
-            v -= (long)v;
-            buff[ret.size()] = '.';
-            size_t size = ret.size();
-            for (size_t i=size+1; i < size+10; i++) {
-               v *= 10;
-               buff[i] = ((int)v)+'0';
-               v -= (int)v;
-            }
-            prints(buff);
-         });
-      intrinsics::set_intrinsic<intrinsics::printqf>([](const long double* v) {
-            print_hex_bytes(v, sizeof(*v));
-         });
-      intrinsics::set_intrinsic<intrinsics::printn>([](uint64_t nm) {
-            std::string s = sysio::name(nm).to_string();
-            prints_l(s.c_str(), s.length());
-         });
-      intrinsics::set_intrinsic<intrinsics::printhex>([](const void* data, uint32_t len) {
-            constexpr static uint32_t max_stack_buffer_size = 512;
-            const char* hex_characters = "0123456789abcdef";
-
-            uint32_t buffer_size = 2*len;
-            if(buffer_size < len) sysio_assert( false, "length passed into printhex is too large" );
-
-            void* buffer = (max_stack_buffer_size < buffer_size) ? malloc(buffer_size) : alloca(buffer_size);
-
-            char*          b = reinterpret_cast<char*>(buffer);
-            const uint8_t* d = reinterpret_cast<const uint8_t*>(data);
-            for( uint32_t i = 0; i < len; ++i ) {
-               *b = hex_characters[d[i] >> 4];
-               ++b;
-               *b = hex_characters[d[i] & 0x0f];
-               ++b;
-            }
-
-            prints_l(reinterpret_cast<const char*>(buffer), buffer_size);
-
-            if(max_stack_buffer_size < buffer_size) free(buffer);
+      // The default console: format each print_fmt call the way the tester decodes it, onto std_out.
+      intrinsics::set_intrinsic<intrinsics::print_fmt>([](const char* fmt, uint32_t fmt_len, const char* args,
+                                                          uint32_t args_len) {
+            const std::string text = sysio::cdt::format_print_fmt( { fmt, fmt_len }, { args, args_len } );
+            _prints_l(text.data(), text.size(), sysio::cdt::output_stream_kind::std_out);
          });
 
       jmp_ret = setjmp(env);

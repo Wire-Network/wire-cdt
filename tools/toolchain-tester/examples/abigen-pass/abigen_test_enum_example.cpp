@@ -28,9 +28,9 @@ CONTRACT abigen_test_enum_example : public contract {
 };
 
 ACTION abigen_test_enum_example::echo( name user, abigen_test_enum abigen_test_enum_value ) {
-  sysio::print_f("Echo : {%,%}\n", user, static_cast<uint8_t>(abigen_test_enum_value));
+  sysio::print_fmt("Echo : {{{},{}}}\n", user, static_cast<uint8_t>(abigen_test_enum_value));
 }
 
 ACTION abigen_test_enum_example::setstate( abigen_test_scoped_enum state ) {
-  sysio::print_f("State : %\n", static_cast<uint16_t>(state));
+  sysio::print_fmt("State : {}\n", static_cast<uint16_t>(state));
 }

@@ -1,13 +1,211 @@
+/**
+ *  @file
+ *  Tests sysio::print_fmt and sysio::print: the exact print_fmt wire bytes each argument type packs to, the one-call
+ *  behaviour of print, the print() members of the CDT types, the libc stdio route, and the native tester's
+ *  formatting of the packed arguments.
+ */
 #include <sysio/sysio.hpp>
+#include <sysio/asset.hpp>
+#include <sysio/fixed_bytes.hpp>
 #include <sysio/tester.hpp>
 
-using namespace sysio::native;
+#include <array>
+#include <cstdio>
+#include <cstring>
+#include <initializer_list>
+#include <limits>
+#include <span>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
-SYSIO_TEST_BEGIN(print_test)
+using namespace sysio::native;
+using sysio::print_arg_tag;
+using namespace std::literals;
+
+namespace {
+   /// One captured print_fmt host call.
+   struct captured_call {
+      std::string fmt;
+      std::string args;
+   };
+
+   /// Replaces the print_fmt intrinsic with a recorder for its lifetime; restores the previous one after.
+   class print_recorder {
+    public:
+      print_recorder() : previous( intrinsics::get_intrinsic<intrinsics::print_fmt>() ) {
+         intrinsics::set_intrinsic<intrinsics::print_fmt>(
+            [this]( const char* fmt, uint32_t fmt_len, const char* args, uint32_t args_len ) {
+               calls.push_back( { std::string( fmt, fmt_len ), std::string( args, args_len ) } );
+            } );
+      }
+      ~print_recorder() { intrinsics::set_intrinsic<intrinsics::print_fmt>( previous ); }
+
+      std::vector<captured_call> calls;
+
+    private:
+      decltype( intrinsics::get_intrinsic<intrinsics::print_fmt>() ) previous;
+   };
+
+   /// The print_fmt calls `f` makes. The checks on them run after the recorder is gone, so a failure message
+   /// reaches the console instead of the recorder.
+   template <typename F>
+   std::vector<captured_call> record( F&& f ) {
+      print_recorder recorder;
+      f();
+      return std::move( recorder.calls );
+   }
+
+   /// The tag byte of `t`.
+   std::string tag( print_arg_tag t ) { return std::string( 1, sysio::print_detail::tag_byte( t ) ); }
+
+   /// Bytes from a list of values (each 0..255).
+   std::string bytes( std::initializer_list<int> values ) {
+      std::string result;
+      for ( int v : values ) result += static_cast<char>( v );
+      return result;
+   }
+
+   /// The args `print_fmt( "{}", value )` packs.
+   template <typename T>
+   std::string packed( T&& value ) {
+      const auto calls = record( [&]() { sysio::print_fmt( "{}", std::forward<T>( value ) ); } );
+      return calls.size() == 1 ? calls[0].args : std::string( "<not one call>" );
+   }
+
+   /// What the native tester's console prints for one print_fmt call.
+   template <typename... Args>
+   std::string formatted( fmt::format_string<Args...> f, Args&&... args ) {
+      const auto calls = record( [&]() { sysio::print_fmt( f, std::forward<Args>( args )... ); } );
+      if ( calls.size() != 1 )
+         return "<not one call>";
+      return sysio::cdt::format_print_fmt( calls[0].fmt, calls[0].args );
+   }
+
+   /// A type that prints only through its print() member.
+   struct member_printer {
+      void print() const { sysio::print_fmt( "<member>" ); }
+   };
+}
+
+// The bytes every tag packs to: the tag byte, then the value, little-endian.
+SYSIO_TEST_BEGIN(pack_layout_test)
+   CHECK_EQUAL( packed( int64_t{ -2 } ), tag( print_arg_tag::i64 ) + bytes( { 0xfe, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff } ) )
+   CHECK_EQUAL( packed( int8_t{ 'a' } ), tag( print_arg_tag::character ) + "a" ) // the CDT's int8_t is char
+   CHECK_EQUAL( packed( static_cast<signed char>( -1 ) ), tag( print_arg_tag::i64 ) + std::string( 8, '\xff' ) )
+   CHECK_EQUAL( packed( short{ 0x102 } ), tag( print_arg_tag::i64 ) + bytes( { 2, 1, 0, 0, 0, 0, 0, 0 } ) )
+   CHECK_EQUAL( packed( int32_t{ -1 } ), tag( print_arg_tag::i64 ) + std::string( 8, '\xff' ) )
+   CHECK_EQUAL( packed( uint8_t{ 27 } ), tag( print_arg_tag::u64 ) + bytes( { 27, 0, 0, 0, 0, 0, 0, 0 } ) )
+   CHECK_EQUAL( packed( uint32_t{ 0x01020304 } ), tag( print_arg_tag::u64 ) + bytes( { 4, 3, 2, 1, 0, 0, 0, 0 } ) )
+   CHECK_EQUAL( packed( std::numeric_limits<uint64_t>::max() ), tag( print_arg_tag::u64 ) + std::string( 8, '\xff' ) )
+   CHECK_EQUAL( packed( static_cast<__int128>( -1 ) ), tag( print_arg_tag::i128 ) + std::string( 16, '\xff' ) )
+   CHECK_EQUAL( packed( ( static_cast<unsigned __int128>( 0x0102 ) << 64 ) | 0x0304 ),
+                tag( print_arg_tag::u128 ) + bytes( { 4, 3, 0, 0, 0, 0, 0, 0, 2, 1, 0, 0, 0, 0, 0, 0 } ) )
+   CHECK_EQUAL( packed( 1.0f ), tag( print_arg_tag::f32 ) + bytes( { 0, 0, 0x80, 0x3f } ) )
+   CHECK_EQUAL( packed( 1.0 ), tag( print_arg_tag::f64 ) + bytes( { 0, 0, 0, 0, 0, 0, 0xf0, 0x3f } ) )
+   // f128 is always 16 bytes; a native build packs its own long double (decoded in native_format_test).
+   CHECK_EQUAL( packed( 1.5L ).size(), 17u )
+   CHECK_EQUAL( packed( 1.5L ).substr( 0, 1 ), tag( print_arg_tag::f128 ) )
+   CHECK_EQUAL( packed( true ), tag( print_arg_tag::boolean ) + bytes( { 1 } ) )
+   CHECK_EQUAL( packed( false ), tag( print_arg_tag::boolean ) + bytes( { 0 } ) )
+   CHECK_EQUAL( packed( 'x' ), tag( print_arg_tag::character ) + "x" )
+
+   // Strings: varuint32 length, then the bytes.
+   CHECK_EQUAL( packed( "abc" ), tag( print_arg_tag::string ) + bytes( { 3 } ) + "abc" )
+   CHECK_EQUAL( packed( std::string( "abc" ) ), tag( print_arg_tag::string ) + bytes( { 3 } ) + "abc" )
+   CHECK_EQUAL( packed( "abc"sv ), tag( print_arg_tag::string ) + bytes( { 3 } ) + "abc" )
+   {
+      const char* c_string = "hi";
+      char        buffer[8] = "xy";              // stops at the first null
+      char        full[3] = { 'a', 'b', 'c' };   // no null: never read past the end
+      char*       mutable_string = buffer;
+      CHECK_EQUAL( packed( c_string ), tag( print_arg_tag::string ) + bytes( { 2 } ) + "hi" )
+      CHECK_EQUAL( packed( buffer ), tag( print_arg_tag::string ) + bytes( { 2 } ) + "xy" )
+      CHECK_EQUAL( packed( full ), tag( print_arg_tag::string ) + bytes( { 3 } ) + "abc" )
+      CHECK_EQUAL( packed( mutable_string ), tag( print_arg_tag::string ) + bytes( { 2 } ) + "xy" )
+      CHECK_EQUAL( packed( static_cast<const char*>( nullptr ) ), tag( print_arg_tag::string ) + bytes( { 0 } ) )
+   }
+   {
+      // A length past 127 takes two varuint32 bytes: 300 = 0xac 0x02.
+      const std::string long_string( 300, 'z' );
+      CHECK_EQUAL( packed( long_string ), tag( print_arg_tag::string ) + bytes( { 0xac, 0x02 } ) + long_string )
+   }
+
+   // name: its 64-bit value.
+   CHECK_EQUAL( packed( sysio::name( 0x0102030405060708ULL ) ),
+                tag( print_arg_tag::name ) + bytes( { 8, 7, 6, 5, 4, 3, 2, 1 } ) )
+
+   // bytes: varuint32 length, then the bytes in order.
+   {
+      std::array<uint8_t, 20> raw{};
+      for ( size_t i = 0; i < raw.size(); ++i ) raw[i] = static_cast<uint8_t>( i );
+      std::string expected = tag( print_arg_tag::bytes ) + bytes( { 20 } );
+      expected.append( reinterpret_cast<const char*>( raw.data() ), raw.size() );
+      CHECK_EQUAL( packed( sysio::checksum160( raw ) ), expected )
+      CHECK_EQUAL( packed( std::span<const uint8_t>( raw ) ), expected )
+      const std::array<char, 2> two = { '\x0a', '\xff' };
+      CHECK_EQUAL( packed( std::span<const char>( two ) ), tag( print_arg_tag::bytes ) + bytes( { 2, 0x0a, 0xff } ) )
+   }
+
+   // Types that print as strings pack their string form.
+   CHECK_EQUAL( packed( sysio::asset( 10000, sysio::symbol( "SYS", 4 ) ) ),
+                tag( print_arg_tag::string ) + bytes( { 10 } ) + "1.0000 SYS" )
+   CHECK_EQUAL( packed( sysio::symbol( "SYS", 4 ) ), tag( print_arg_tag::string ) + bytes( { 5 } ) + "4,SYS" )
+   CHECK_EQUAL( packed( sysio::symbol_code( "SYS" ) ), tag( print_arg_tag::string ) + bytes( { 3 } ) + "SYS" )
+SYSIO_TEST_END
+
+// One call per print_fmt, the format string passed through unchanged, the arguments in order.
+SYSIO_TEST_BEGIN(print_fmt_call_test)
+   {
+      const auto calls = record( []() { sysio::print_fmt( "plain {{braces}}" ); } );
+      REQUIRE_EQUAL( calls.size(), 1u )
+      CHECK_EQUAL( calls[0].fmt, "plain {{braces}}" )
+      CHECK_EQUAL( calls[0].args, "" )
+   }
+   {
+      const auto calls = record( []() { sysio::print_fmt( "{} {:>4} {}", uint32_t{ 7 }, "ab", true ); } );
+      REQUIRE_EQUAL( calls.size(), 1u )
+      CHECK_EQUAL( calls[0].fmt, "{} {:>4} {}" )
+      CHECK_EQUAL( calls[0].args, tag( print_arg_tag::u64 ) + bytes( { 7, 0, 0, 0, 0, 0, 0, 0 } ) +
+                                  tag( print_arg_tag::string ) + bytes( { 2 } ) + "ab" +
+                                  tag( print_arg_tag::boolean ) + bytes( { 1 } ) )
+   }
+   {
+      // Arguments past the stack buffer go to the heap; the bytes are the same. 2000 = 0xd0 0x0f.
+      const std::string big( 2000, 'q' );
+      const auto calls = record( [&]() { sysio::print_fmt( "{}{}", big, 'e' ); } );
+      REQUIRE_EQUAL( calls.size(), 1u )
+      CHECK_EQUAL( calls[0].args,
+                   tag( print_arg_tag::string ) + bytes( { 0xd0, 0x0f } ) + big + tag( print_arg_tag::character ) + "e" )
+   }
+SYSIO_TEST_END
+
+// print concatenates: one call with "{}{}..." when every argument packs, one per argument otherwise.
+SYSIO_TEST_BEGIN(print_call_test)
+   {
+      const auto calls = record( []() { sysio::print( "x=", 5, ' ', sysio::name( "alice" ), 1.5 ); } );
+      REQUIRE_EQUAL( calls.size(), 1u )
+      CHECK_EQUAL( calls[0].fmt, "{}{}{}{}{}" )
+   }
+   {
+      const auto calls = record( []() { sysio::print( "a", member_printer{}, 7 ); } );
+      REQUIRE_EQUAL( calls.size(), 3u )
+      CHECK_EQUAL( calls[0].fmt, "{}" )
+      CHECK_EQUAL( calls[1].fmt, "<member>" )
+      CHECK_EQUAL( calls[2].fmt, "{}" )
+   }
+   CHECK_PRINT( "x=5 alice", [](){ sysio::print( "x=", 5, ' ', sysio::name( "alice" ) ); } );
+   CHECK_PRINT( "a<member>7", [](){ sysio::print( "a", member_printer{}, 7 ); } );
+   CHECK_PRINT( "1 2", [](){ sysio::cout << 1 << " " << 2; } );
+SYSIO_TEST_END
+
+// Single values print as they always have; 128-bit integers are now decimal.
+SYSIO_TEST_BEGIN(print_value_test)
    CHECK_PRINT("27", [](){ sysio::print((uint8_t)27); });
    CHECK_PRINT("34", [](){ sysio::print((int)34); });
-   CHECK_PRINT([](std::string s){return s[0] == 'a';},  [](){ sysio::print((char)'a'); });
-   CHECK_PRINT([](std::string s){return s[0] == 'b';},  [](){ sysio::print((int8_t)'b'); });
+   CHECK_PRINT("a", [](){ sysio::print((char)'a'); });
+   CHECK_PRINT("b", [](){ sysio::print((int8_t)'b'); });
    CHECK_PRINT("202", [](){ sysio::print((unsigned int)202); });
    CHECK_PRINT("-202", [](){ sysio::print((int)-202); });
    CHECK_PRINT("707", [](){ sysio::print((unsigned long)707); });
@@ -18,8 +216,123 @@ SYSIO_TEST_BEGIN(print_test)
    CHECK_PRINT("-404", [](){ sysio::print((int32_t)-404); });
    CHECK_PRINT("404000000", [](){ sysio::print((uint64_t)404000000); });
    CHECK_PRINT("-404000000", [](){ sysio::print((int64_t)-404000000); });
-   CHECK_PRINT("0x66000000000000000000000000000000", [](){ sysio::print((uint128_t)102); });
-   CHECK_PRINT("0x9affffffffffffffffffffffffffffff", [](){ sysio::print((int128_t)-102); });
+   CHECK_PRINT("102", [](){ sysio::print((uint128_t)102); });
+   CHECK_PRINT("-102", [](){ sysio::print((int128_t)-102); });
+   CHECK_PRINT("340282366920938463463374607431768211455",
+               [](){ sysio::print(std::numeric_limits<unsigned __int128>::max()); });
+   CHECK_PRINT("-170141183460469231731687303715884105728",
+               [](){ sysio::print(std::numeric_limits<__int128>::min()); });
+   CHECK_PRINT("true", [](){ sysio::print(true); });
+   CHECK_PRINT("false", [](){ sysio::print(false); });
+   CHECK_PRINT("0.5", [](){ sysio::print(0.5f); });
+   CHECK_PRINT("3.14", [](){ sysio::print(3.14); });
+   CHECK_PRINT("1.5", [](){ sysio::print(1.5L); });
+   CHECK_PRINT("hello", [](){ sysio::print("hello"); });
+   CHECK_PRINT("hello", [](){ sysio::print(std::string("hello")); });
+   CHECK_PRINT("he", [](){ sysio::printl("hello", 2); });
+   CHECK_PRINT("00ff10", [](){ const uint8_t b[] = { 0, 0xff, 0x10 }; sysio::printhex(b, sizeof(b)); });
+SYSIO_TEST_END
+
+// The print() members of the CDT types.
+SYSIO_TEST_BEGIN(print_member_test)
+   CHECK_PRINT( "alice", [](){ sysio::name( "alice" ).print(); } );
+   CHECK_PRINT( "1.0000 SYS", [](){ sysio::asset( 10000, sysio::symbol( "SYS", 4 ) ).print(); } );
+   CHECK_PRINT( "1.0000 SYS@sysio.token", [](){
+      sysio::extended_asset( sysio::asset( 10000, sysio::symbol( "SYS", 4 ) ), sysio::name( "sysio.token" ) ).print(); } );
+   CHECK_PRINT( "4,SYS", [](){ sysio::symbol( "SYS", 4 ).print(); } );
+   CHECK_PRINT( "SYS", [](){ sysio::symbol( "SYS", 4 ).print( false ); } );
+   CHECK_PRINT( "SYS", [](){ sysio::symbol_code( "SYS" ).print(); } );
+   CHECK_PRINT( "4,SYS@sysio.token", [](){
+      sysio::extended_symbol( sysio::symbol( "SYS", 4 ), sysio::name( "sysio.token" ) ).print(); } );
+   CHECK_PRINT( "000102", [](){
+      const std::array<uint8_t, 3> raw = { 0, 1, 2 };
+      sysio::fixed_bytes<3>( raw ).print(); } );
+SYSIO_TEST_END
+
+// libc's stdio reaches the console through print_fmt, not a removed host function.
+SYSIO_TEST_BEGIN(libc_stdio_test)
+   CHECK_PRINT( "hello 5\n", [](){ printf( "hello %d\n", 5 ); } );
+SYSIO_TEST_END
+
+// The native tester's formatting of the packed arguments.
+SYSIO_TEST_BEGIN(native_format_test)
+   CHECK_EQUAL( formatted( "{} {} {}", 1, "two", sysio::name( "three" ) ), "1 two three" )
+   CHECK_EQUAL( formatted( "{1} {0} {1}", 'a', 'b' ), "b a b" )
+   CHECK_EQUAL( formatted( "{{}} {{{}}}", 5 ), "{} {5}" )
+   CHECK_EQUAL( formatted( "[{:>6}] [{:<6}] [{:^6}] [{:*^7}]", 42, 42, 42, "ab" ),
+                "[    42] [42    ] [  42  ] [**ab***]" )
+   CHECK_EQUAL( formatted( "{:+} {: } {:06} {:+06}", 5, 5, -5, 5 ), "+5  5 -00005 +00005" )
+   CHECK_EQUAL( formatted( "{:x} {:#X} {:#b} {:o} {:#o} {:c}", 255u, 255u, 5u, 8u, 8u, 65 ), "ff 0XFF 0b101 10 010 A" )
+   CHECK_EQUAL( formatted( "{:#x}", std::numeric_limits<unsigned __int128>::max() ), "0xffffffffffffffffffffffffffffffff" )
+   CHECK_EQUAL( formatted( "{:.3f} {:e} {:.2e} {:g} {:.3}", 3.14159, 1234.5, 0.000123, 0.0001, 2.0 / 3 ),
+                "3.142 1.234500e+03 1.23e-04 0.0001 0.667" )
+   CHECK_EQUAL( formatted( "{} {} {} {}", 0.1, 1e16, 1e15, 1e-5 ), "0.1 1e+16 1000000000000000 1e-05" )
+   CHECK_EQUAL( formatted( "{} {}", 1e7f, 1234567.0f ), "1e+07 1234567" )
+   CHECK_EQUAL( formatted( "{} {} {}", -0.0, 5e-324, 1.7976931348623157e308 ), "-0 5e-324 1.7976931348623157e+308" )
+   CHECK_EQUAL( formatted( "{} {:F}", std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity() ),
+                "inf -INF" )
+   CHECK_EQUAL( formatted( "{}", 1.5L ), "1.5" )
+   CHECK_EQUAL( formatted( "{:.2} {:?} {:?}", "hello", "a\"b\n", 'q' ), "he \"a\\\"b\\n\" 'q'" )
+   CHECK_EQUAL( formatted( "{} {:d} {:>5}", true, false, true ), "true 0  true" )
+   CHECK_EQUAL( formatted( "{:{}}|{:.{}f}", 7, 4, 1.25, 1 ), "   7|1.2" )
+   CHECK_EQUAL( formatted( "{:L}", 1000 ), "1000" ) // the locale flag is dropped
+   {
+      const std::array<uint8_t, 4> raw = { 0xde, 0xad, 0xbe, 0xef };
+      CHECK_EQUAL( formatted( "{} {:>10}", sysio::fixed_bytes<4>( raw ), sysio::fixed_bytes<4>( raw ) ),
+                   "deadbeef   deadbeef" )
+   }
+
+   // A format the compile-time check cannot see (fmt::runtime) fails on the console, not in the action.
+   CHECK_EQUAL( formatted( fmt::runtime( "a {} {" ), 1 ), "a 1 <print_fmt error: invalid replacement field>" )
+   CHECK_EQUAL( formatted( fmt::runtime( "{} {}" ), 1 ), "1 <print_fmt error: argument not found>" )
+   CHECK_EQUAL( formatted( fmt::runtime( "{:d}" ), "s" ), "<print_fmt error: invalid format specifier for string>" )
+   CHECK_EQUAL( formatted( fmt::runtime( "{0} {}" ), 1, 2 ),
+                "1 <print_fmt error: cannot switch from manual to automatic argument indexing>" )
+   CHECK_EQUAL( formatted( fmt::runtime( "{:2000}" ), 1 ), "<print_fmt error: width or precision above 1024>" )
+   CHECK_EQUAL( formatted( fmt::runtime( "{:.3}" ), 1 ), "<print_fmt error: precision not allowed for an integer>" )
+SYSIO_TEST_END
+
+// Malformed packed arguments, which only a hand-built call can produce.
+SYSIO_TEST_BEGIN(native_bad_args_test)
+   using sysio::cdt::format_print_fmt;
+   CHECK_EQUAL( format_print_fmt( "{}", bytes( { 12 } ) ), "<print_fmt error: unknown argument tag>" )
+   CHECK_EQUAL( format_print_fmt( "{}", tag( print_arg_tag::u64 ) + bytes( { 1, 2 } ) ),
+                "<print_fmt error: truncated arguments>" )
+   CHECK_EQUAL( format_print_fmt( "{}", tag( print_arg_tag::string ) + bytes( { 5 } ) + "ab" ),
+                "<print_fmt error: truncated arguments>" )
+   CHECK_EQUAL( format_print_fmt( "{}", tag( print_arg_tag::boolean ) + bytes( { 2 } ) ),
+                "<print_fmt error: boolean argument is not 0 or 1>" )
+   {
+      std::string many;
+      for ( int i = 0; i < 129; ++i ) many += tag( print_arg_tag::character ) + "c";
+      CHECK_EQUAL( format_print_fmt( "{}", many ), "<print_fmt error: more than 128 arguments>" )
+   }
+   {
+      // 32769 bytes = varuint32 0x81 0x80 0x02.
+      const std::string big( 32 * 1024 + 1, '\x01' );
+      CHECK_EQUAL( format_print_fmt( "{}", tag( print_arg_tag::bytes ) + bytes( { 0x81, 0x80, 0x02 } ) + big ),
+                   "<print_fmt error: bytes arguments above 32 KiB in total>" )
+      // The cap is on all bytes arguments together: two of 16385 bytes (varuint32 0x81 0x80 0x01) pass it.
+      const std::string half( 16 * 1024 + 1, '\x01' );
+      const std::string arg = tag( print_arg_tag::bytes ) + bytes( { 0x81, 0x80, 0x01 } ) + half;
+      CHECK_EQUAL( format_print_fmt( "{}{}", arg + arg ), "<print_fmt error: bytes arguments above 32 KiB in total>" )
+   }
+   {
+      const std::string at_cap( 64 * 1024, 'f' );
+      CHECK_EQUAL( format_print_fmt( at_cap, "" ), at_cap )
+      CHECK_EQUAL( format_print_fmt( at_cap + "f", "" ), "<print_fmt error: format string above 64 KiB>" )
+   }
+   {
+      // Output stops at 64 KiB. 1000 = varuint32 0xe8 0x07.
+      const std::string chunk( 1000, 'w' );
+      const std::string arg = tag( print_arg_tag::string ) + bytes( { 0xe8, 0x07 } ) + chunk;
+      std::string args, format;
+      for ( int i = 0; i < 70; ++i ) { args += arg; format += "{}"; }
+      const std::string out = format_print_fmt( format, args );
+      const std::string marker = "<print_fmt error: output above 64 KiB>";
+      CHECK_EQUAL( out.size(), 64u * 1024 + marker.size() )
+      CHECK_EQUAL( out.substr( out.size() - marker.size() ), marker )
+   }
 SYSIO_TEST_END
 
 int main(int argc, char** argv) {
@@ -29,6 +342,13 @@ int main(int argc, char** argv) {
    }
    silence_output(!verbose);
 
-   SYSIO_TEST(print_test);
+   SYSIO_TEST(pack_layout_test);
+   SYSIO_TEST(print_fmt_call_test);
+   SYSIO_TEST(print_call_test);
+   SYSIO_TEST(print_value_test);
+   SYSIO_TEST(print_member_test);
+   SYSIO_TEST(libc_stdio_test);
+   SYSIO_TEST(native_format_test);
+   SYSIO_TEST(native_bad_args_test);
    return has_failed();
 }

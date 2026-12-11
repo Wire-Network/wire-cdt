@@ -22,7 +22,7 @@ void multi_index_large::print( uint64_t id ) {
    test_tables testtab(_self, _self.value);
    auto itr = testtab.find(id);
    check( itr != testtab.end(), "id does not exist in table" );
-   sysio::print_f("Test Table : {%, %, %, %}\n", itr->id, itr->f128, itr->u128, itr->chk256);
+   sysio::print_fmt("Test Table : {{{}, {}, {}, {}}}\n", itr->id, itr->f128, itr->u128, itr->chk256);
 }
 
 [[sysio::action]] 

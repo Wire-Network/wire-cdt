@@ -3,8 +3,6 @@ set_resource_limits : yes
 set_wasm_parameters_packed : yes
 set_resource_limit : yes 
 set_proposed_producers : yes
-set_proposed_producers_ex : yes
-set_blockchain_parameters_packed : yes
 set_parameters_packed : yes
 set_privileged  : yes
 */
@@ -25,8 +23,7 @@ set_privileged  : yes
 
 
 extern "C" __attribute__((sysio_wasm_import)) void set_resource_limit(int64_t, int64_t, int64_t);
-extern "C" __attribute__((sysio_wasm_import)) void set_blockchain_parameters_packed( char* data, uint32_t datalen );
-extern "C" __attribute__((sysio_wasm_import)) uint32_t get_blockchain_parameters_packed( char* data, uint32_t datalen );
+extern "C" __attribute__((sysio_wasm_import)) uint32_t get_parameters_packed( const char* ids, uint32_t ids_size, char* params, uint32_t params_size );
 
 // KV write intrinsics (must be rejected in read-only actions)
 extern "C" __attribute__((sysio_wasm_import)) int32_t kv_set(uint32_t table_id, uint64_t payer, const void* key, uint32_t key_size, const void* value, uint32_t value_size, uint32_t mode);
@@ -35,8 +32,7 @@ extern "C" __attribute__((sysio_wasm_import)) int32_t kv_idx_store(uint32_t tabl
 extern "C" __attribute__((sysio_wasm_import)) int32_t kv_idx_erase(uint32_t table_id, const void* pri_key, uint32_t pri_key_size, const void* sec_key, uint32_t sec_key_size);
 extern "C" __attribute__((sysio_wasm_import)) int32_t kv_idx_update(uint32_t table_id, uint64_t payer, const void* pri_key, uint32_t pri_key_size, const void* old_sec_key, uint32_t old_sec_key_size, const void* new_sec_key, uint32_t new_sec_key_size);
 
-extern "C" __attribute__((sysio_wasm_import)) int64_t set_proposed_producers( char*, uint32_t );
-extern "C" __attribute__((sysio_wasm_import)) int64_t set_proposed_producers_ex( uint64_t producer_data_format, char *producer_data, uint32_t producer_data_size );
+extern "C" __attribute__((sysio_wasm_import)) void set_proposed_producers( const char*, uint32_t );
 extern "C" __attribute__((sysio_wasm_import)) void set_wasm_parameters_packed(const void*, std::size_t);
 extern "C" __attribute__((sysio_wasm_import)) void set_parameters_packed( const char* params, uint32_t params_size );
 
@@ -74,10 +70,11 @@ public:
    }
    ACTION_TYPE
    bool bcpara () {
-      char buf[sizeof(sysio::blockchain_parameters)];
-      size_t size = get_blockchain_parameters_packed( buf, sizeof(buf) );
+      const char ids[] = { 1, 0 }; // one id: max_block_net_usage
+      char buf[16];
+      uint32_t size = get_parameters_packed( ids, sizeof(ids), buf, sizeof(buf) );
       sysio::cout << "Block chain parameter size : " << size << "\n";
-      set_blockchain_parameters_packed(buf, size); 
+      set_parameters_packed( buf, size );
       return true;
    }
    ACTION_TYPE
@@ -116,11 +113,6 @@ public:
    ACTION_TYPE
    bool setpp(){
       set_proposed_producers(NULL, 0);
-      return true;
-   }
-   ACTION_TYPE
-   bool setppex(){
-      set_proposed_producers_ex( 0, NULL, 0 );
       return true;
    }
    ACTION_TYPE

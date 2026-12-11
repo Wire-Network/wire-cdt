@@ -19,10 +19,10 @@ extern "C" {
  /**
   *  Gets the set of active producers.
   *
-  *  @param producers - Pointer to a buffer of account names
-  *  @param datalen - Byte length of buffer, when passed 0 will return the size required to store full output.
+  *  @param producers - Pointer to a buffer of account names; a short buffer receives the first `datalen` bytes
+  *  @param datalen - Byte length of buffer; 0 copies nothing and queries the size
   *
-  *  @return uint32_t - Number of bytes actually populated
+  *  @return uint32_t - The full size of the active producer list in bytes, whatever `datalen` is
   *  @pre `producers` is a pointer to a range of memory at least `datalen` bytes long
   *  @post the passed in `producers` pointer gets the array of active producers.
   *

@@ -17,6 +17,7 @@ extern "C" {
  * @param ram_bytes - pointer to `int64_t` to hold retrieved ram limit in absolute bytes
  * @param net_weight - pointer to `int64_t` to hold net limit
  * @param cpu_weight - pointer to `int64_t` to hold cpu limit
+ * @pre the three outputs do not overlap; overlapping outputs fail the action
  */
 __attribute__((sysio_wasm_import))
 void get_resource_limits( capi_name account, int64_t* ram_bytes, int64_t* net_weight, int64_t* cpu_weight );
@@ -35,34 +36,13 @@ void set_resource_limits( capi_name account, int64_t ram_bytes, int64_t net_weig
 /**
  * Proposes a schedule change
  *
- * This is exactly equivalent to calling `set_proposed_producers_ex(0, producer_data, producer_data_size)`
- *
  * @note Once the block that contains the proposal becomes irreversible, the schedule is promoted to "pending" automatically. Once the block that promotes the schedule is irreversible, the schedule will become "active"
- * @param producer_data - packed data of produce_keys in the appropriate producer schedule order
+ * @param producer_data - a packed `vector<producer_authority>` in the appropriate producer schedule order. Trailing
+ *    bytes and an invalid schedule fail the action.
  * @param producer_data_size - size of the data buffer
- *
- * @return -1 if proposing a new producer schedule was unsuccessful, otherwise returns the version of the new proposed schedule
  */
 __attribute__((sysio_wasm_import))
-int64_t set_proposed_producers( char *producer_data, uint32_t producer_data_size );
-
-/**
- * Proposes a schedule change with extended features
- *
- * Valid formats:
- * 0 : serialized array of producer_key's. using this format is exactly equivalent to `set_proposed_producers(producer_data, producer_data_size)`
- * 1 : serialized array of producer_authority's
- *
- * @note Once the block that contains the proposal becomes irreversible, the schedule is promoted to "pending" automatically. Once the block that promotes the schedule is irreversible, the schedule will become "active"
- * @param producer_data_format - format of the producer data blob
- * @param producer_data - packed data of representing the producer schedule in the format indicated.
- * @param producer_data_size - size of the data buffer
- *
- * @return -1 if proposing a new producer schedule was unsuccessful, otherwise returns the version of the new proposed schedule
- */
-__attribute__((sysio_wasm_import))
-int64_t set_proposed_producers_ex( uint64_t producer_data_format, char *producer_data, uint32_t producer_data_size );
-
+void set_proposed_producers( const char* producer_data, uint32_t producer_data_size );
 
 /**
  * Check if an account is privileged
@@ -84,34 +64,42 @@ __attribute__((sysio_wasm_import))
 void set_privileged( capi_name account, bool is_priv );
 
 /**
- * Set the blockchain parameters
+ * Set blockchain parameters by id
  *
- * @param data - pointer to blockchain parameters packed as bytes
- * @param datalen - size of the packed blockchain parameters
- * @pre `data` is a valid pointer to a range of memory at least `datalen` bytes long that contains packed blockchain params data
+ * `packed_parameters` is `varuint32 count`, then `count` pairs of `varuint32 id` and the parameter's value packed
+ * as its own type. An unknown or duplicate id, or trailing bytes, fail the action.
+ *
+ * @param packed_parameters - the packed id/value pairs
+ * @param packed_parameters_size - size of `packed_parameters`, in bytes
  */
 __attribute__((sysio_wasm_import))
-void set_blockchain_parameters_packed( char* data, uint32_t datalen );
+void set_parameters_packed( const char* packed_parameters, uint32_t packed_parameters_size );
 
 /**
- * Retrieve the blolckchain parameters
+ * Retrieve blockchain parameters by id
  *
- * @param data - output buffer of the blockchain parameters, only retrieved if sufficent size to hold packed data.
- * @param datalen - size of the data buffer, 0 to report required size.
- * @return size of the blockchain parameters
- * @pre `data` is a valid pointer to a range of memory at least `datalen` bytes long
- * @post `data` is filled with packed blockchain parameters
+ * `packed_parameter_ids` is `varuint32 count`, then `count` `varuint32` ids. The output has the
+ * `set_parameters_packed` layout, one entry per known requested id. A `packed_parameters_size` of 0 copies nothing
+ * and queries the size; a short buffer receives the prefix.
+ *
+ * @param packed_parameter_ids - the packed ids to read. Trailing bytes fail the action.
+ * @param packed_parameter_ids_size - size of `packed_parameter_ids`, in bytes
+ * @param packed_parameters - output buffer for the packed id/value pairs
+ * @param packed_parameters_size - size of `packed_parameters`, in bytes; 0 to query the size
+ * @return the full size of the packed id/value pairs, whatever `packed_parameters_size` is
  */
 __attribute__((sysio_wasm_import))
-uint32_t get_blockchain_parameters_packed( char* data, uint32_t datalen );
+uint32_t get_parameters_packed( const char* packed_parameter_ids, uint32_t packed_parameter_ids_size,
+                                char* packed_parameters, uint32_t packed_parameters_size );
 
 /**
  * Pre-activate protocol feature
  *
- * @param feature_digest - digest of the protocol feature to pre-activate
+ * @param feature_digest - the 32-byte digest of the protocol feature to pre-activate
+ * @param feature_digest_len - size of `feature_digest`; any value other than 32 fails the action
  */
 __attribute__((sysio_wasm_import))
-void preactivate_feature( const struct capi_checksum256* feature_digest );
+void preactivate_feature( const char* feature_digest, uint32_t feature_digest_len );
 
 #ifdef __cplusplus
 }

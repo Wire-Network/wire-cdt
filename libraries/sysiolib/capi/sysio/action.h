@@ -64,14 +64,16 @@ extern "C" {
  */
 
 /**
- *  Copy up to length bytes of current action data to the specified location
+ *  Copy the current action data to the specified location
+ *
+ *  A `len` of 0 copies nothing; a `len` smaller than the action data receives its first `len` bytes.
  *
  *  @brief Copy current action data to the specified location
- *  @param msg - a pointer where up to length bytes of the current action data will be copied
- *  @param len - len of the current action data to be copied, 0 to report required size
- *  @return the number of bytes copied to msg, or number of bytes that can be copied if len==0 passed
+ *  @param msg - a pointer where up to `len` bytes of the current action data will be copied
+ *  @param len - size of `msg`, in bytes; 0 to query the size
+ *  @return the full size of the current action data, whatever `len` is
  *  @pre `msg` is a valid pointer to a range of memory at least `len` bytes long
- *  @post `msg` is filled with packed action data
+ *  @post `msg` holds the first `min(len, size)` bytes of the packed action data
  */
 __attribute__((sysio_wasm_import))
 uint32_t read_action_data( void* msg, uint32_t len );
@@ -142,14 +144,6 @@ __attribute__((sysio_wasm_import))
 void send_inline(char *serialized_action, size_t size);
 
 /**
- *  Returns the time in microseconds from 1970 of the publication_time
- *  @brief Get the publication time
- *  @return the time in microseconds from 1970 of the publication_time
- */
-__attribute__((sysio_wasm_import))
-uint64_t  publication_time( void );
-
-/**
  *  Get the current receiver of the action
  *  @brief Get the current receiver of the action
  *  @return the account which specifies the current receiver of the action
@@ -161,8 +155,9 @@ capi_name current_receiver( void );
  *  Get the hash of the code currently published on the given account
  *  @param account Name of the account to hash the code of
  *  @param struct_version Must be 0. Any other value fails the action.
- *  @param result_buffer Buffer wherein the result should be written
- *  @param buffer_size Size in bytes of result_buffer
+ *  @param result_buffer Buffer wherein the result should be written; a short buffer receives the result's prefix
+ *  @param buffer_size Size in bytes of result_buffer; 0 to query the size
+ *  @return the full size of the packed result, whatever buffer_size is
  */
  __attribute__((sysio_wasm_import))
  uint32_t get_code_hash( uint64_t account, uint32_t struct_version, char* result_buffer, size_t buffer_size );

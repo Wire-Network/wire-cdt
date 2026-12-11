@@ -18,6 +18,7 @@ add_unit_test( basic_name_tests )
 add_unit_test( slug_name_tests )
 add_unit_test( rope_tests )
 add_unit_test( print_tests )
+add_unit_test( privileged_tests )
 add_unit_test( protobuf_wire_tests )
 add_unit_test( serialize_tests )
 add_unit_test( symbol_tests )
@@ -85,6 +86,12 @@ set_property(TEST abimerge_tests PROPERTY LABELS unit_tests)
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/unit/dispatch_order_tests.sh ${CMAKE_BINARY_DIR}/tests/unit/dispatch_order_tests.sh COPYONLY)
 add_test(NAME dispatch_order_tests COMMAND ${CMAKE_BINARY_DIR}/tests/unit/dispatch_order_tests.sh "${CMAKE_BINARY_DIR}/bin" WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 set_property(TEST dispatch_order_tests PROPERTY LABELS unit_tests)
+
+# Pre-launch host interface: no CDT-built contract imports a removed host function, and printing imports only
+# print_fmt.
+configure_file(${CMAKE_CURRENT_SOURCE_DIR}/unit/host_imports_tests.sh ${CMAKE_BINARY_DIR}/tests/unit/host_imports_tests.sh COPYONLY)
+add_test(NAME host_imports_tests COMMAND ${CMAKE_BINARY_DIR}/tests/unit/host_imports_tests.sh "${CMAKE_BINARY_DIR}" WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+set_property(TEST host_imports_tests PROPERTY LABELS unit_tests)
 
 # Staged-header hygiene — every header under <build>/include must still exist in
 # libraries/. Catches a stale copy left behind when a source header is deleted.

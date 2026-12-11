@@ -33,6 +33,6 @@ CONTRACT self_referential_table : public contract {
 };
 ACTION self_referential_table::hi( name nm ) {
    /* fill in action body */
-   // print_f("Name : %\n",nm);
+   // print_fmt("Name : {}\n",nm);
 
 }

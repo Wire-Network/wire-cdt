@@ -3,27 +3,27 @@
 Include `<sysio/crypto_ext.hpp>` for the C++ span API:
 
 ```cpp
-int32_t sysio::ed25519_verify(std::span<const char> signature,
-                             std::span<const char> public_key,
-                             std::span<const char> message);
+int32_t sysio::ed25519_verify(std::span<const char> message,
+                             std::span<const char> signature,
+                             std::span<const char> public_key);
 ```
 
 Include `<sysio/crypto_ext.h>` for the C pointer/length API:
 
 ```c
-int32_t ed25519_verify(const char* sig, uint32_t sig_len,
-                       const char* pub, uint32_t pub_len,
-                       const char* msg, uint32_t msg_len);
+int32_t ed25519_verify(const char* msg, uint32_t msg_len,
+                       const char* sig, uint32_t sig_len,
+                       const char* pub, uint32_t pub_len);
 ```
 
-Both APIs call `env.ed25519_verify` once. Pass a **64-byte detached signature**,
-a **32-byte public key**, and **0–65,536 unchanged message bytes**. There is no packed
-record, hex encoding, prehash, or `sysio::signature` / `sysio::public_key` variant
-prefix. Correctly signed empty messages are supported.
+Both take the message first, then the signature and the key, and call `env.ed25519_verify` once. Pass
+**0–65,536 unchanged message bytes**, a **64-byte detached signature** and a **32-byte public key**. There is
+no packed record, hex encoding, prehash, or `sysio::signature` / `sysio::public_key` variant prefix. Correctly
+signed empty messages are supported.
 
-The return value is **0 on success and -1 on failure**. Incorrect lengths,
-signatures, or keys return -1. Check `result == 0`; treating the result as a
-boolean reverses its meaning. Deadline/resource exhaustion and invalid WASM
+The return value is **0 on success and -1 for an invalid signature or key**. A signature that is not 64 bytes,
+a key that is not 32 bytes, or a message above 65,536 bytes fails the action. Check `result == 0`; treating the
+result as a boolean reverses its meaning. Deadline/resource exhaustion and invalid WASM
 memory abort the transaction. They are never converted into verification failures.
 
 ## Independent signatures in a WASM loop
@@ -46,7 +46,7 @@ constexpr int32_t verification_success = 0;
 bool verify_message(const char* message, uint32_t message_size,
                     const std::array<char, signature_size>& signature,
                     const std::array<char, public_key_size>& public_key) {
-   return sysio::ed25519_verify(signature, public_key, {message, message_size}) == verification_success;
+   return sysio::ed25519_verify({message, message_size}, signature, public_key) == verification_success;
 }
 
 /// Verify two signatures over the same message using the caller's original buffers.

@@ -4,6 +4,7 @@
  */
 #pragma once
 #include "datastream.hpp"
+#include "print.hpp"
 
 #include <array>
 #include <algorithm>
@@ -244,13 +245,10 @@ namespace sysio {
          }
 
          /**
-          * Prints fixed_bytes as a hexidecimal string
-          *
-          * @param val to be printed
+          * Prints fixed_bytes as a lowercase hexadecimal string
           */
          inline void print()const {
-            auto arr = extract_as_byte_array();
-            printhex(static_cast<const void*>(arr.data()), arr.size());
+            sysio::print_fmt( "{}", *this );
          }
 
          /// @cond OPERATORS
@@ -387,4 +385,19 @@ namespace sysio {
    }
 
    /// @endcond
+
+   /// A `fixed_bytes` (a checksum) is a `print_fmt` argument: its bytes, which the host prints as lowercase hex.
+   template <size_t Size>
+   struct print_arg_traits<fixed_bytes<Size>> {
+      static constexpr print_arg_tag tag        = print_arg_tag::bytes;
+      static constexpr uint32_t      fixed_size = static_cast<uint32_t>( print_detail::counted_size( Size ) );
+      static char* pack( char* out, const fixed_bytes<Size>& value ) {
+         const std::array<uint8_t, Size> bytes = value.extract_as_byte_array();
+         return print_detail::put_counted( out, bytes.data(), Size );
+      }
+   };
 }
+
+/// fmt's compile-time check for a `sysio::fixed_bytes`: the host prints it as a lowercase-hex string.
+template <size_t Size>
+struct fmt::formatter<sysio::fixed_bytes<Size>> : sysio::print_string_formatter {};

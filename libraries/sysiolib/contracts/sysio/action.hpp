@@ -42,9 +42,6 @@ namespace sysio {
          void send_inline(char *serialized_action, size_t size);
 
          __attribute__((sysio_wasm_import))
-         uint64_t  publication_time();
-
-         __attribute__((sysio_wasm_import))
          uint64_t current_receiver();
 
          __attribute__((sysio_wasm_import))
@@ -138,16 +135,6 @@ namespace sysio {
     */
    inline void require_auth( name n ) {
       internal_use_do_not_use::require_auth( n.value );
-   }
-
-   /**
-   *  Returns the time in microseconds from 1970 of the publication_time
-   *
-   *  @ingroup action
-   *  @return the time in microseconds from 1970 of the publication_time
-   */
-   inline time_point  publication_time() {
-     return time_point( microseconds ( internal_use_do_not_use::publication_time() ) );
    }
 
    /**

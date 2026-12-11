@@ -149,6 +149,19 @@ require_non_native_dests() {   # $1=include root  $2=label suffix
 
 require_non_native_dests "$INCLUDE_DIR" ""
 
+# The vendored fmt base.h is staged beside sysio/print.hpp (which includes it with quotes), with its license.
+require_vendored_fmt() {   # $1=include root  $2=label suffix
+    local dir="$1/sysiolib/core/sysio/fmt" f
+    for f in base.h LICENSE; do
+        if [ -f "${dir}/${f}" ]; then
+            pass "vendored fmt ${f} is staged beside print.hpp$2"
+        else
+            fail "vendored fmt ${f} is staged beside print.hpp$2" "missing ${dir}/${f}"
+        fi
+    done
+}
+require_vendored_fmt "$INCLUDE_DIR" ""
+
 if [ "${#stale[@]}" -eq 0 ]; then
     pass "every staged header has a source counterpart"
 else
@@ -181,6 +194,7 @@ else
         # 63 regular headers from a native-ON build and leaves only the four under
         # sysiolib/native -- is caught here and nowhere else.
         require_non_native_dests "${PRUNE_SCRATCH}/include" " (fresh staging)"
+        require_vendored_fmt "${PRUNE_SCRATCH}/include" " (fresh staging)"
 
         planted=0
         for dest in "${NON_NATIVE_DESTS[@]}"; do

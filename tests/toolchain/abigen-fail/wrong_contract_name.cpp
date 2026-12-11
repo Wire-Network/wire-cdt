@@ -6,6 +6,6 @@ CONTRACT hello : public contract {
       using contract::contract;
 
       ACTION hi( name nm ) {
-         print_f("Name : %\n", nm);
+         print_fmt("Name : {}\n", nm);
       }
 };

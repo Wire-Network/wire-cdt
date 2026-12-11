@@ -238,7 +238,9 @@ function(add_native_contract)
     SUFFIX ".so"
     OUTPUT_NAME "${ARG_TARGET}"
   )
-  target_compile_features(${ARG_TARGET} PRIVATE cxx_std_17)
+  # C++20 at least: the sysiolib headers use concepts and operator<=>, and <sysio/print.hpp> requires consteval for
+  # print_fmt's compile-time format check.
+  target_compile_features(${ARG_TARGET} PRIVATE cxx_std_20)
 
   # CDT include paths — we intentionally exclude the native/ directory because
   # it contains CDT's own intrinsic dispatch headers (intrinsics.hpp, crt.hpp)

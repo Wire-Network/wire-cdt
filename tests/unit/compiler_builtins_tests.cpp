@@ -10,7 +10,7 @@
  *  - INT128_MIN/-1 wrap for signed div/mod (avoids signed-overflow UB)
  *  - shift count >= 128 saturation: 0 for left/logical-right, sign-extension
  *    for arithmetic-right
- *  - divide-by-zero assertion via sysio_assert("divide by zero")
+ *  - divide-by-zero assertion via sysio_assert_message("divide by zero")
  *
  * Built with `add_native_executable` so the linker pulls libnative_rt's
  * implementations (the same source compiled for the host); CDT's native
@@ -369,7 +369,7 @@ SYSIO_TEST_BEGIN(ashrti3_oob_saturates_to_sign)
 SYSIO_TEST_END
 
 // =====================================================================
-// Divide-by-zero -- librt fires sysio_assert("divide by zero").
+// Divide-by-zero -- librt fires sysio_assert_message("divide by zero").
 // =====================================================================
 SYSIO_TEST_BEGIN(divti3_by_zero_asserts)
    CHECK_ASSERT( "divide by zero", (

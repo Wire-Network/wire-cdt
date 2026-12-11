@@ -171,10 +171,11 @@ struct bitset {
       return bs;
    }
 
+   /// Prints the bits as a string of `0` and `1`.
    void print() const {
       auto s = to_string();
       if (!s.empty())
-         printl(s.data(), s.size());
+         sysio::print_fmt("{}", s);
    }
 
    // binary representation

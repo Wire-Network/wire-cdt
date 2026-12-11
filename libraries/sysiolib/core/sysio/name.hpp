@@ -5,18 +5,13 @@
 #pragma once
 
 #include "basic_name.hpp"
+#include "print.hpp"
 #include "reflect.hpp"
 
 #include <string>
 #include <string_view>
 
 namespace sysio {
-   namespace internal_use_do_not_use {
-      extern "C" {
-         __attribute__((sysio_wasm_import))
-         void printn(uint64_t);
-      }
-   }
 
    /**
     * @defgroup name
@@ -205,13 +200,10 @@ namespace sysio {
       }
 
       /**
-       * Prints an names as base32 encoded string
-       *
-       * @param name to be printed
+       * Prints the name as its base32 encoded string. Defined after the `print_arg_traits<name>` and
+       * `fmt::formatter<name>` specializations it uses.
        */
-      inline void print()const {
-        internal_use_do_not_use::printn(value);
-      }
+      void print()const;
 
       CDT_REFLECT(value);
       // name's own serialization: an exact-match operator<<(ds, const name&)
@@ -223,6 +215,14 @@ namespace sysio {
       SYSLIB_SERIALIZE( name, (value) )
    };
 
+   /// A `name` is a `print_fmt` argument: its 64-bit value, which the host prints as the name's string.
+   template <>
+   struct print_arg_traits<name> {
+      static constexpr print_arg_tag tag        = print_arg_tag::name;
+      static constexpr uint32_t      fixed_size = sizeof(uint64_t);
+      static char* pack( char* out, name value ) { return print_detail::put_le( out, value.value ); }
+   };
+
    namespace detail {
       template <char... Str>
       struct to_const_char_arr {
@@ -230,6 +230,14 @@ namespace sysio {
       };
    } /// namespace detail
 } /// namespace sysio
+
+/// fmt's compile-time check for a `sysio::name`: the host prints it as a string.
+template <>
+struct fmt::formatter<sysio::name> : sysio::print_string_formatter {};
+
+inline void sysio::name::print()const {
+   sysio::print_fmt( "{}", *this );
+}
 
 /**
  * @ingroup name

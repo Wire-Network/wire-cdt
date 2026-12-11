@@ -359,7 +359,7 @@ target_include_directories( sf PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/softfloat/sou
 # WebAssembly and is built in every configuration, because cdt-ld links -lsf for --use-rt and
 # the --fquery modes regardless of whether the native tester is enabled.
 if (ENABLE_NATIVE_COMPILER)
-   add_native_library ( native STATIC ${native_softfloat_sources} intrinsics.cpp crt.cpp ${CRT_ASM} )
+   add_native_library ( native STATIC ${native_softfloat_sources} intrinsics.cpp crt.cpp print_fmt.cpp ${CRT_ASM} )
    target_include_directories( native PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/softfloat/source/include" "${CMAKE_CURRENT_SOURCE_DIR}/${NATIVE_SOFTFLOAT_SPECIALIZE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/${NATIVE_SOFTFLOAT_PLATFORM_DIR}" ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/sysiolib/capi ${CMAKE_SOURCE_DIR}/sysiolib/contracts ${CMAKE_SOURCE_DIR}/sysiolib/core)
 
    add_dependencies(native native_sysio)

@@ -6,7 +6,7 @@ Wire CDT supports compiling smart contracts to native host code instead of WebAs
 - **Debugging with standard tools** like `gdb` or `lldb` — set breakpoints, inspect variables, and step through contract code
 - **Quick iteration** during development
 
-Native compilation produces an ordinary executable that can be run directly on your machine. Blockchain intrinsics (`require_auth`, `prints`, `db_*`, etc.) are replaced with mockable stubs that you configure per-test.
+Native compilation produces an ordinary executable that can be run directly on your machine. Blockchain intrinsics (`require_auth`, `print_fmt`, `kv_*`, etc.) are replaced with mockable stubs that you configure per-test.
 
 On macOS, native compilation targets Apple Silicon arm64 only. Intel macOS/x86_64 native compilation is unsupported.
 
@@ -39,12 +39,12 @@ class [[sysio::contract]] hello : public contract {
 
 [[sysio::action]]
 void hello::hi( name nm ) {
-   print_f("Name : %\n", nm);
+   print_fmt("Name : {}\n", nm);
 }
 
 [[sysio::action]]
 void hello::check( name nm ) {
-   print_f("Name : %\n", nm);
+   print_fmt("Name : {}\n", nm);
    sysio::check(nm == "hello"_n, "check name not equal to `hello`");
 }
 ```
@@ -188,7 +188,7 @@ gdb ./hello_test
 
 ## Intrinsics
 
-All blockchain intrinsics are mockable through the `intrinsics::set_intrinsic` / `intrinsics::get_intrinsic` API. The native runtime pre-registers default implementations for `prints_l`, `prints`, `printi`, `printui`, and other print functions. All other intrinsics (e.g., `require_auth`, `read_action_data`, `db_*`) must be mocked by your test before calling contract code that uses them.
+All blockchain intrinsics are mockable through the `intrinsics::set_intrinsic` / `intrinsics::get_intrinsic` API. The native runtime pre-registers a default `print_fmt`, which decodes the packed arguments and formats them (see `sysio::cdt::format_print_fmt` in `native/sysio/crt.hpp` for the supported `std::format` subset) onto the output `CHECK_PRINT` inspects. All other intrinsics (e.g., `require_auth`, `read_action_data`, `kv_*`) must be mocked by your test before calling contract code that uses them. A test can also replace `print_fmt` to inspect the packed arguments themselves.
 
 ```cpp
 // Set a mock intrinsic
