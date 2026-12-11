@@ -30,6 +30,7 @@
 #include <sysio/kv_global.hpp>
 #include <sysio/fixed_bytes.hpp>
 #include <sysio/time.hpp>
+#include <sysio/asset.hpp>
 
 #include "kv_mock.hpp"
 
@@ -98,6 +99,17 @@ struct nested_image_val {
    SYSLIB_SERIALIZE(nested_image_val, (row)(counters)(timestamp))
 };
 
+struct token_stat_val {
+   asset supply;
+   asset maximum;
+   name issuer;
+   SYSLIB_SERIALIZE(token_stat_val, (supply)(maximum)(issuer))
+};
+
+static_assert(kv::is_fixed_serializable_v<symbol_code>);
+static_assert(kv::is_fixed_serializable_v<symbol>);
+static_assert(kv::is_fixed_serializable_v<asset>);
+static_assert(kv::is_fixed_serializable_v<token_stat_val>);
 static_assert(!kv::is_fixed_serializable_v<bit_field_val>);
 static_assert(kv::is_fixed_serializable_v<nested_image_val>);
 static_assert(kv::is_fixed_serializable_v<row_val>);
@@ -1773,6 +1785,12 @@ SYSIO_TEST_BEGIN(direct_copy_values_match_datastream_bytes)
    const row_val value{0x0102030405060708, payer};
    check_rows(value);
    check_rows(nested_image_val{value, {0x01020304, 0x05060708}, time_point(microseconds(1'234'567))});
+   const symbol_code code{"WIRE"};
+   const symbol currency{code, 9};
+   check_rows(code);
+   check_rows(currency);
+   check_rows(asset{-123'456'789, currency});
+   check_rows(token_stat_val{{123'456'789, currency}, {999'999'999, currency}, payer});
    const auto bit_field = sysio::pack(bit_field_val{42});
    CHECK_EQUAL(bit_field.size(), sizeof(uint32_t))
 SYSIO_TEST_END

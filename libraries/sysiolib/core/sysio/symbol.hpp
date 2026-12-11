@@ -202,6 +202,13 @@ namespace sysio {
 
    private:
       uint64_t value = 0;
+
+      // The stream operators copy this raw word as bytes, including in key streams.
+      friend constexpr bool abi_image_members(const symbol_code*) {
+         return std::is_standard_layout_v<symbol_code> && std::is_trivially_copyable_v<symbol_code>
+            && offsetof(symbol_code, value) == 0 && sizeof(symbol_code) == sizeof(value);
+      }
+
    };
 
    /**
@@ -338,6 +345,13 @@ namespace sysio {
 
    private:
       uint64_t value = 0;
+
+      // The stream operators copy this raw word as bytes, including in key streams.
+      friend constexpr bool abi_image_members(const symbol*) {
+         return std::is_standard_layout_v<symbol> && std::is_trivially_copyable_v<symbol>
+            && offsetof(symbol, value) == 0 && sizeof(symbol) == sizeof(value);
+      }
+
    };
 
    /**

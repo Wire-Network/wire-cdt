@@ -157,7 +157,7 @@ Extra RAM versus the 8 B uint64 baseline grows linearly in row count, secondary 
 
 KV tables, multi-index containers, and globals store the bytes described by the ABI. For ABI-identical values, writes pass the object bytes directly to the host and reads can copy them without traversing the datastream fields.
 
-For a struct declared with `SYSLIB_SERIALIZE`, the compile-time check requires recursively eligible fields in serialization order, packed contiguously from offset zero through the end of the object. Integral and IEEE single- and double-precision fields qualify, with the exception of bool. Supported fixed-size `std::array` values qualify if their elements qualify and there is no extra storage. Padded or reordered structs, varints, and custom encodings follow the datastream path.
+For a struct declared with `SYSLIB_SERIALIZE`, the compile-time check requires recursively eligible fields in serialization order, packed contiguously from offset zero through the end of the object. Integral and IEEE single- and double-precision fields qualify, with the exception of bool. The raw 64-bit layouts of `symbol` and `symbol_code` qualify, which also permits a contiguous `asset`. Supported fixed-size `std::array` values qualify if their elements qualify and there is no extra storage. Padded or reordered structs, varints, and custom encodings follow the datastream path.
 
 ## ABI Output
 
