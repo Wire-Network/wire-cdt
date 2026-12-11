@@ -249,9 +249,16 @@ SYSIO_TEST_BEGIN(print_member_test)
       sysio::fixed_bytes<3>( raw ).print(); } );
 SYSIO_TEST_END
 
-// libc's stdio reaches the console through print_fmt, not a removed host function.
+/// cdt-musl's stdio output hook, which libsysio defines on top of print_fmt.
+extern "C" void prints_l( const char* text, size_t size );
+
+// libc's stdio reaches the console through the prints_l hook and print_fmt, not a removed host function. The macOS
+// native tester links the system libc, whose printf does not go through cdt-musl, so printf is checked elsewhere only.
 SYSIO_TEST_BEGIN(libc_stdio_test)
+   CHECK_PRINT( "hello 5\n", [](){ prints_l( "hello 5\n", 8 ); } );
+#ifndef __MACH__
    CHECK_PRINT( "hello 5\n", [](){ printf( "hello %d\n", 5 ); } );
+#endif
 SYSIO_TEST_END
 
 // The native tester's formatting of the packed arguments.
