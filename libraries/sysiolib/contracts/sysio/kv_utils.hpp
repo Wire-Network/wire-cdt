@@ -273,8 +273,8 @@ inline void erase_row(uint32_t table_id, const void* key, uint32_t key_size) {
 } // namespace detail
 
 // ---------------------------------------------------------------------------
-// Compile-time check: is T trivially copyable with sizeof == pack_size?
-// When true, serialization is just memcpy of sizeof(T) bytes — no dynamic sizing.
+// Stack-buffer sizing hint. Equal sizes for T{} do not establish that either the
+// packed size or the packed byte layout matches the object representation.
 // ---------------------------------------------------------------------------
 template<typename T, typename = void>
 struct is_fixed_serializable : std::false_type {};
@@ -307,16 +307,9 @@ inline uint64_t decode_be64(const char* buf) {
    return v;
 }
 
-/// A value's stored bytes: a plain copy when that is what it packs to, its packed form otherwise.
+/// Store the value in ABI datastream format so table queries can decode it.
 template<typename T>
 ser_buf serialize_value(const T& value) {
-   if constexpr (std::is_trivially_copyable<T>::value) {
-      if (sizeof(T) == sysio::pack_size(value)) {
-         ser_buf buf(sizeof(T));
-         std::memcpy(buf.data(), &value, sizeof(T));
-         return buf;
-      }
-   }
    uint32_t sz = sysio::pack_size(value);
    ser_buf buf(sz);
    sysio::datastream<char*> ds(buf.data(), buf.size());
@@ -324,20 +317,10 @@ ser_buf serialize_value(const T& value) {
    return buf;
 }
 
-/// The value serialize_value stored as \p data.
-///
-/// A row of exactly sizeof(T) bytes of a trivially copyable \p T is copied. Any other row goes through the
-/// datastream, which traps when \p data runs out and ignores whatever \p data holds after the last field, so a
-/// row longer than \p T reads its leading fields. Contracts may read rows a wider struct wrote, so this stays.
+/// Read a packed value, leaving any trailing fields unread for prefix projections.
 template<typename T>
 T deserialize_value(const char* data, size_t size) {
    T value;
-   if constexpr (std::is_trivially_copyable<T>::value) {
-      if (size == sizeof(T)) {
-         std::memcpy(&value, data, sizeof(T));
-         return value;
-      }
-   }
    sysio::datastream<const char*> ds(data, size);
    ds >> value;
    return value;

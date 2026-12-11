@@ -65,6 +65,14 @@ struct row_val {
    SYSLIB_SERIALIZE(row_val, (balance)(holder))
 };
 
+// This default occupies four bytes both as an object and as a varuint, even
+// though its packed bytes differ and other values pack to different sizes.
+constexpr uint32_t four_byte_varuint = 1u << 21;
+struct varuint_val {
+   unsigned_int value{four_byte_varuint};
+   SYSLIB_SERIALIZE(varuint_val, (value))
+};
+
 /// Variable-size, so a value can overflow kv_value_stack_size and take the heap path.
 struct text_val {
    std::string text;
@@ -1709,6 +1717,48 @@ SYSIO_TEST_BEGIN(long_secondary_keys_are_reread)
    CHECK_EQUAL(ub == idx.end(), true)
 SYSIO_TEST_END
 
+SYSIO_TEST_BEGIN(kv_values_use_datastream_bytes)
+   begin_case();
+   using varuint_table = kv::table<"varrows"_n, row_key, varuint_val>;
+   using varuint_global = kv::global<"varglobal"_n, varuint_val>;
+   const row_key id{1};
+   varuint_table t(owner);
+   varuint_global g(owner);
+   const auto key = t.make_key(id);
+   const kv_mock::store::row_key table_row{
+      owner.value, kv::compute_table_id("varrows"_n.value), std::string(key.data(), key.size())
+   };
+   std::array<char, sizeof(uint64_t)> global_key{};
+   kv::encode_be64(global_key.data(), "varglobal"_n.value);
+   const kv_mock::store::row_key global_row{
+      owner.value, kv::compute_table_id("varglobal"_n.value), std::string(global_key.data(), global_key.size())
+   };
+
+   t.emplace(payer, id, varuint_val{});
+   g.set(varuint_val{}, payer);
+   const auto packed = sysio::pack(varuint_val{});
+   const std::string abi_bytes(packed.data(), packed.size());
+   CHECK_EQUAL(host().rows.at(table_row), abi_bytes)
+   CHECK_EQUAL(host().rows.at(global_row), abi_bytes)
+   CHECK_EQUAL(t.get(id).value.value, four_byte_varuint)
+   CHECK_EQUAL(t.begin()->value.value, four_byte_varuint)
+   CHECK_EQUAL(g.get().value.value, four_byte_varuint)
+
+   constexpr uint32_t short_varuint = 127;
+   constexpr uint32_t long_varuint = 1u << 28;
+   for (const uint32_t value : {short_varuint, long_varuint}) {
+      const varuint_val replacement{unsigned_int{value}};
+      t.modify(payer, id, [&](auto& row) { row = replacement; });
+      g.set(replacement, payer);
+      const auto bytes = sysio::pack(replacement);
+      CHECK_EQUAL(host().rows.at(table_row), std::string(bytes.data(), bytes.size()))
+      CHECK_EQUAL(host().rows.at(global_row), std::string(bytes.data(), bytes.size()))
+      CHECK_EQUAL(t.get(id).value.value, value)
+      CHECK_EQUAL(t.begin()->value.value, value)
+      CHECK_EQUAL(g.get().value.value, value)
+   }
+SYSIO_TEST_END
+
 // A row shorter than a fixed-size value traps rather than read past what was stored.
 SYSIO_TEST_BEGIN(short_stored_row_traps)
    begin_case();
@@ -2103,6 +2153,7 @@ int main(int argc, char* argv[]) {
    SYSIO_TEST(scan_rereads_a_value_past_the_buffer);
    SYSIO_TEST(long_keys_survive_every_path);
    SYSIO_TEST(long_secondary_keys_are_reread);
+   SYSIO_TEST(kv_values_use_datastream_bytes);
    SYSIO_TEST(short_stored_row_traps);
    SYSIO_TEST(long_stored_row_reads_its_leading_fields);
    SYSIO_TEST(secondary_bounds_stay_in_scope);

@@ -4,6 +4,7 @@
 #pragma GCC diagnostic pop
 
 #include <sysio/testing/tester.hpp>
+#include <sysio/chain/abi_serializer.hpp>
 
 #include <contracts.hpp>
 
@@ -40,6 +41,25 @@ BOOST_FIXTURE_TEST_CASE(kv_global_integration, TESTER) { try {
    // Payer and cross-contract isolation
    push_action( "kvglob"_n, "payertest"_n,   "kvglob"_n, {} );
    push_action( "kvglob"_n, "crossread"_n,   "kvglob"_n, {} );
+
+   // An equal-sized C++ image and packed varuint encode different values.
+   const auto account = "kvglob"_n;
+   push_action(account, "writevar"_n, account, {});
+   const auto* metadata = control->find_account_metadata(account);
+   BOOST_REQUIRE(metadata);
+   abi_def abi;
+   BOOST_REQUIRE(abi_serializer::to_abi(metadata->abi, abi));
+   const auto yield = abi_serializer::create_yield_function(fc::seconds(1));
+   abi_serializer serializer(abi, yield);
+   constexpr uint32_t four_byte_varuint = 1u << 21;
+   constexpr uint64_t var_row_id = 1;
+   const auto check_abi_value = [&](name table, uint64_t key) {
+      const auto bytes = get_row_by_id(account, name{}, table, key);
+      const auto decoded = serializer.binary_to_variant(serializer.get_table_type(table.to_string()), bytes, yield);
+      BOOST_CHECK_EQUAL(decoded["value"].as_uint64(), four_byte_varuint);
+   };
+   check_abi_value("varcfg"_n, "varcfg"_n.value);
+   check_abi_value("varrows"_n, var_row_id);
 
    BOOST_REQUIRE_EQUAL( validate(), true );
 } FC_LOG_AND_RETHROW() }

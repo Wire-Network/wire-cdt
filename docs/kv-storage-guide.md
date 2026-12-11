@@ -153,21 +153,11 @@ Extra RAM versus the 8 B uint64 baseline grows linearly in row count, secondary 
 | 64 B | ~168 MB |
 | 128 B | ~360 MB |
 
-## Zero-Copy Serialization
+## Value encoding
 
-When `V` is `trivially_copyable` and `sizeof(V) == pack_size(V)`, the value is stored and retrieved via direct `memcpy` — no datastream encoding. This eliminates serialization overhead for POD structs:
+KV tables, multi-index containers, and globals write values in ABI datastream format. The same bytes can be read by contract code and decoded by the node from the row type in the ABI. A value whose packed length happens to equal its C++ object size still uses datastream encoding.
 
-```cpp
-struct config {
-   uint64_t rate;    // 8 bytes
-   uint32_t flags;   // 4 bytes
-   // sizeof = 12, pack_size = 12 → zero-copy
-   SYSLIB_SERIALIZE(config, (rate)(flags))
-};
-static_assert(kv::is_fixed_serializable_v<config>);
-```
-
-**Caution:** Adding `std::string` or `std::vector` fields disables zero-copy.
+Recreate any development rows whose previous object representation differs from their ABI encoding.
 
 ## ABI Output
 
