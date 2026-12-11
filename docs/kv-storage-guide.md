@@ -155,7 +155,9 @@ Extra RAM versus the 8 B uint64 baseline grows linearly in row count, secondary 
 
 ## Value encoding
 
-KV tables, multi-index containers, and globals write values in ABI datastream format. The same bytes can be read by contract code and decoded by the node from the row type in the ABI. A value whose packed length happens to equal its C++ object size still uses datastream encoding.
+KV tables, multi-index containers, and globals store the bytes described by the ABI. For ABI-identical values, writes pass the object bytes directly to the host and reads can copy them without traversing the datastream fields.
+
+For a struct declared with `SYSLIB_SERIALIZE`, the compile-time check requires recursively eligible fields in serialization order, packed contiguously from offset zero through the end of the object. Integral and IEEE single- and double-precision fields qualify, with the exception of bool. Supported fixed-size `std::array` values qualify if their elements qualify and there is no extra storage. Padded or reordered structs, varints, and custom encodings follow the datastream path.
 
 Recreate any development rows whose previous object representation differs from their ABI encoding.
 

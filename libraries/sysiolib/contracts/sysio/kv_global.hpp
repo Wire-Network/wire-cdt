@@ -23,6 +23,7 @@
 #include <sysio/action.hpp>
 #include <sysio/kv_cached.hpp>
 
+#include <cstring>
 #include <optional>
 
 namespace sysio { namespace kv {
@@ -44,7 +45,6 @@ private:
    // Fixed key: big-endian encoding of the Name.
    // 8 bytes, deterministic, no scope.
    static constexpr uint32_t key_size = sizeof(uint64_t);
-   static constexpr uint32_t value_stack_capacity = is_fixed_serializable_v<T> ? sizeof(T) : kv_value_stack_size;
    struct key_t {
       char data[key_size];
    };
@@ -93,11 +93,21 @@ public:
    /// instead of paying exists() followed by a read.
    bool try_get(T& out) const {
       auto k = make_key();
-      return detail::read_row<value_stack_capacity>(_table_id, code(), k.data, key_size,
-                                                   [&](const char* data, uint32_t size) {
-                                                      sysio::datastream<const char*> ds(data, size);
-                                                      ds >> out;
-                                                   });
+      if constexpr (is_fixed_serializable_v<T>) {
+         char bytes[sizeof(T)];
+         const auto size = ::kv_get(_table_id, code(), k.data, key_size, 0, bytes, sizeof(T));
+         if (size < 0) return false;
+         sysio::check(size == static_cast<int32_t>(sizeof(T)),
+                      "kv::global: stored value size does not match the fixed-serializable payload");
+         std::memcpy(&out, bytes, sizeof(T));
+         return true;
+      } else {
+         return detail::read_row<kv_value_stack_size>(_table_id, code(), k.data, key_size,
+            [&](const char* data, uint32_t size) {
+               sysio::datastream<const char*> ds(data, size);
+               ds >> out;
+            });
+      }
    }
 
    /**
@@ -112,9 +122,8 @@ public:
     */
    void set(const T& val, sysio::name payer) {
       auto k = make_key();
-      const auto buf = serialize_value(val);
-      sysio::check(::kv_set(_table_id, payer.value, k.data, key_size, buf.data(), buf.size(),
-                            kv_set_upsert) == kv_status_ok, msg::write_refused);
+      sysio::check(kv::write_value(_table_id, payer.value, k.data, key_size, val, kv_set_upsert) ==
+                   kv_status_ok, msg::write_refused);
    }
 
    /// Removes the stored value, in one kv_erase. A silent no-op if not set: a missing row is the

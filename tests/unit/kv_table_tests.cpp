@@ -73,6 +73,23 @@ struct varuint_val {
    SYSLIB_SERIALIZE(varuint_val, (value))
 };
 
+struct reordered_val {
+   uint32_t first;
+   uint32_t second;
+   SYSLIB_SERIALIZE(reordered_val, (second)(first))
+};
+
+struct padded_val {
+   uint8_t tag;
+   uint32_t value;
+   SYSLIB_SERIALIZE(padded_val, (tag)(value))
+};
+
+static_assert(kv::is_fixed_serializable_v<row_val>);
+static_assert(!kv::is_fixed_serializable_v<reordered_val>);
+static_assert(!kv::is_fixed_serializable_v<padded_val>);
+static_assert(!kv::is_fixed_serializable_v<varuint_val>);
+
 /// Variable-size, so a value can overflow kv_value_stack_size and take the heap path.
 struct text_val {
    std::string text;

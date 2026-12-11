@@ -1,6 +1,9 @@
 #pragma once
 
 #include <bluegrass/meta/preprocessor.hpp>
+#include <array>
+#include <cstddef>
+#include <type_traits>
 #define SYSLIB_REFLECT_MEMBER_OP( OP, elem ) \
   OP t.elem
 
@@ -8,6 +11,37 @@
   OP 1
 
 #define SYSLIB_REFLECT_SEQ_NIL(x) (x)
+
+namespace sysio::serialization_detail {
+
+template<typename T>
+constexpr bool abi_image_members(const T*) { return false; }
+
+// The macros opt in only when every byte is covered in datastream order.
+// The exact-match fallback keeps unannotated and custom serializers checked.
+template<typename T>
+struct abi_image {
+   static constexpr bool value = std::is_same_v<T, std::remove_cv_t<T>> &&
+      (std::is_integral_v<T> || std::is_same_v<T, float> || std::is_same_v<T, double>) && !std::is_same_v<T, bool>
+      ? true : abi_image_members(static_cast<const T*>(nullptr));
+};
+
+template<typename T, std::size_t N>
+struct abi_image<std::array<T, N>> {
+   static constexpr bool value = N != 0 && sizeof(std::array<T, N>) == N * sizeof(T) && abi_image<T>::value;
+};
+
+template<typename T>
+constexpr bool image_member(std::size_t offset, std::size_t& next) {
+   const bool contiguous = offset == next;
+   next += sizeof(T);
+   return contiguous && abi_image<T>::value;
+}
+
+} // namespace sysio::serialization_detail
+
+#define SYSLIB_ABI_IMAGE_MEMBER( OP, elem ) \
+  OP ::sysio::serialization_detail::image_member<decltype(Row::elem)>(offsetof(Row, elem), next)
 
 /**
  *  @defgroup serialize Serialize
@@ -23,6 +57,16 @@
  *  @param MEMBERS - a sequence of member names.  (field1)(field2)(field3)
  */
 #define SYSLIB_SERIALIZE( TYPE,  MEMBERS ) \
+ friend constexpr bool abi_image_members(const TYPE*) { \
+    return []<typename Row>() constexpr { \
+       if constexpr (std::is_standard_layout_v<Row> && std::is_trivially_copyable_v<Row>) { \
+          std::size_t next = 0; \
+          return (true BLUEGRASS_META_FOREACH_SEQ(SYSLIB_ABI_IMAGE_MEMBER, &&, MEMBERS)) && next == sizeof(Row); \
+       } else { \
+          return false; \
+       } \
+    }.template operator()<TYPE>(); \
+ } \
  template<typename DataStream> \
  friend constexpr DataStream& operator << ( DataStream& ds, const TYPE& t ){ \
     uint32_t member_count = 0 BLUEGRASS_META_FOREACH_SEQ( SYSLIB_REFLECT_MEMBER_COUNT, +, MEMBERS ) ; \
@@ -58,6 +102,10 @@
  }
 
 #define SYSLIB_SERIALIZE_DERIVED_EMPTY( TYPE, BASE ) \
+ friend constexpr bool abi_image_members(const TYPE*) { \
+    return std::is_standard_layout_v<TYPE> && std::is_trivially_copyable_v<TYPE> \
+       && sizeof(TYPE) == sizeof(BASE) && ::sysio::serialization_detail::abi_image<BASE>::value; \
+ } \
  template<typename DataStream> \
  friend constexpr DataStream& operator << ( DataStream& ds, const TYPE& t ){ \
     ds << static_cast<const BASE&>(t); \
