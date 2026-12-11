@@ -141,6 +141,22 @@ macro(add_contract CONTRACT_NAME TARGET)
     target_compile_options(${TARGET} PUBLIC -abigen_output=${BINOUTPUT}/${TARGET}.abi)
     target_compile_options(${TARGET} PUBLIC -contract ${CONTRACT_NAME})
 
+    # cdt-ld emits the merged ABI at link time. Raw apply() contracts can
+    # legitimately have no ABI. Track the file when it exists: a dangling
+    # reference rebuilds this link dependency and schedules exactly one relink.
+    set(_cdt_abi_ref "${BINOUTPUT}/CMakeFiles/${TARGET}.abi-ref")
+    add_custom_command(OUTPUT "${_cdt_abi_ref}"
+      COMMAND ${CMAKE_COMMAND} -E remove -f "${_cdt_abi_ref}"
+      COMMAND ${CMAKE_COMMAND} -E touch "${_cdt_abi_ref}"
+      VERBATIM)
+    target_sources(${TARGET} PRIVATE "${_cdt_abi_ref}")
+    set_property(TARGET ${TARGET} APPEND PROPERTY LINK_DEPENDS "${_cdt_abi_ref}")
+    add_custom_command(TARGET ${TARGET} POST_BUILD
+      COMMAND sh -c [[if test -f "$1"; then ln -sf "$1" "$2"; fi]]
+        sh "${BINOUTPUT}/${TARGET}.abi" "${_cdt_abi_ref}"
+      VERBATIM)
+    unset(_cdt_abi_ref)
+
     _cdt_track_ricardian_files(${TARGET} "${CMAKE_CURRENT_SOURCE_DIR}/${CONTRACT_NAME}")
     set_cdt_include_directories(${TARGET})
   else()

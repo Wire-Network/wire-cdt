@@ -1,0 +1,13 @@
+cmake_minimum_required(VERSION 3.16)
+project(contract_abi_incremental LANGUAGES CXX)
+
+find_package(cdt REQUIRED)
+set(hello_dir "${CDT_SOURCE_DIR}/examples/hello")
+add_contract(hello hello "${hello_dir}/src/hello.cpp")
+target_include_directories(hello PRIVATE "${hello_dir}/include")
+target_ricardian_directory(hello "${hello_dir}/ricardian")
+
+set(multidir "${CDT_SOURCE_DIR}/tests/unit/test_contracts/multidir")
+add_contract(multidir_contract multidir_contract
+   "${multidir}/part_a/multidir_a.cpp" "${multidir}/part_b/multidir_b.cpp")
+add_contract(raw_apply raw_apply raw_apply.cpp)

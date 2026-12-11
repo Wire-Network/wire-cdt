@@ -140,6 +140,12 @@ add_test(NAME ricardian_incremental_tests
       "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/include")
 set_property(TEST ricardian_incremental_tests PROPERTY LABELS toolchain_tests)
 
+add_test(NAME contract_abi_incremental_tests
+   COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/contract_abi_incremental_tests.py"
+      "${CMAKE_BINARY_DIR}/lib/cmake/cdt" "${CMAKE_SOURCE_DIR}"
+      "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/include" "${CMAKE_GENERATOR}")
+set_property(TEST contract_abi_incremental_tests PROPERTY LABELS toolchain_tests)
+
 if (sysio_FOUND)
    add_test(integration_tests ${CMAKE_BINARY_DIR}/tests/integration/integration_tests)
    set_property(TEST integration_tests PROPERTY LABELS integration_tests)
