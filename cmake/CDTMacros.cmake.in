@@ -141,6 +141,7 @@ macro(add_contract CONTRACT_NAME TARGET)
     target_compile_options(${TARGET} PUBLIC -abigen_output=${BINOUTPUT}/${TARGET}.abi)
     target_compile_options(${TARGET} PUBLIC -contract ${CONTRACT_NAME})
 
+    target_compile_options(${TARGET} PRIVATE "-abigen_source_dir=${CMAKE_CURRENT_SOURCE_DIR}")
     _cdt_track_ricardian_files(${TARGET} "${CMAKE_CURRENT_SOURCE_DIR}/${CONTRACT_NAME}")
     set_cdt_include_directories(${TARGET})
   else()
