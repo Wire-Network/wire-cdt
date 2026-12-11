@@ -27,6 +27,9 @@ namespace sysio {
       __attribute__((sysio_wasm_import))
       uint32_t get_block_num();
 
+      __attribute__((sysio_wasm_import))
+      void get_chain_id( uint8_t* result );
+
        __attribute__((sysio_wasm_import))
        int64_t get_ram_usage( uint64_t account );
     }
@@ -88,6 +91,13 @@ namespace sysio {
    */
    inline block_num_t current_block_number() {
       return internal_use_do_not_use::get_block_num();
+   }
+
+   /// Return the WIRE genesis chain ID used for transaction signing.
+   inline checksum256 get_chain_id() {
+      internal_use_do_not_use::capi_checksum256 result;
+      internal_use_do_not_use::get_chain_id(result.hash);
+      return checksum256{result.hash};
    }
 
    /**

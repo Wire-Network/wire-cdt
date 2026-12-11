@@ -104,6 +104,9 @@ extern "C" {
    uint64_t  current_time() {
       return intrinsics::get().call<intrinsics::current_time>();
    }
+   void get_chain_id( uint8_t* result ) {
+      intrinsics::get().call<intrinsics::get_chain_id>(result);
+   }
    uint64_t  publication_time() {
       return intrinsics::get().call<intrinsics::publication_time>();
    }

@@ -138,7 +138,8 @@ intrinsic_macro(kv_idx_lower_bound) \
 intrinsic_macro(kv_idx_read) \
 intrinsic_macro(kv_idx_destroy) \
 intrinsic_macro(kv_idx_find) \
-intrinsic_macro(ed25519_verify)
+intrinsic_macro(ed25519_verify) \
+intrinsic_macro(get_chain_id)
 
 #define CREATE_ENUM(name) \
    name,

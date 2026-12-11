@@ -81,6 +81,10 @@ uint64_t  current_time( void );
 __attribute__((sysio_wasm_import))
 uint32_t  get_block_num( void );
 
+/** Write the chain's genesis ID as 32 bytes in canonical order to result. */
+__attribute__((sysio_wasm_import))
+void get_chain_id( uint8_t* result );
+
 /**
  * Check if specified protocol feature has been activated
  *

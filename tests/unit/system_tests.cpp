@@ -44,6 +44,20 @@ SYSIO_TEST_BEGIN(system_test)
    CHECK_ASSERT("18446744073709551615", []() { check(false, -1ULL);} );
 
    // -----------------------------------------------------------
+   // The C API preserves all 32 bytes of the host's chain ID.
+   using sysio::native::intrinsics;
+   constexpr auto chain_id_size = sizeof(capi_checksum256::hash);
+   intrinsics::set_intrinsic<intrinsics::get_chain_id>([](uint8_t* out) {
+      for (std::size_t i = 0; i < chain_id_size; ++i) {
+         out[i] = static_cast<uint8_t>(i + 1);
+      }
+   });
+   capi_checksum256 id{};
+   ::get_chain_id(id.hash);
+   for (std::size_t i = 0; i < chain_id_size; ++i) {
+      CHECK_EQUAL(id.hash[i], i + 1)
+   }
+
    // The flags are bool, so a non-zero bitwise result arrives as 1
    using namespace sysio::internal_use_do_not_use;
    static_assert( std::is_same_v<decltype(&sysio_assert), void (*)(bool, const char*)> );
