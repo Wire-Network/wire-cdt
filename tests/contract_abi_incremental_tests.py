@@ -21,6 +21,12 @@ def main(cdt, repo, include, generator):
             subprocess.run(["cmake", "--build", build, "--parallel", "4",
                             "--target", target], check=True)
 
+        build_target("handwritten_abi")
+        build_target("handwritten")
+        supplied = repo / "tests/unit/test_contracts/capi/capi_tests.abi"
+        if (build / "handwritten.abi").read_bytes() != supplied.read_bytes():
+            raise AssertionError("Contract build changed the supplied ABI")
+
         contracts = {
             "hello": {"hi", "check", "checkwithrv"},
             "multidir_contract": {"seta", "setb"},
