@@ -728,7 +728,8 @@ public:
       uint64_t pk = to_pk_uint64(mutable_obj.primary_key());
       auto key = make_pk(pk);
       // Update mode refuses a row that has since gone, which an upsert would write back.
-      check(kv::write_value(_table_id, payer.value, key.data, key_size, mutable_obj, kv_set_update) == kv_status_ok, kv::msg::row_not_modified);
+      check(kv::write_value(_table_id, payer.value, key.data, key_size, mutable_obj, kv_set_update) == kv_status_ok,
+            kv::msg::row_not_modified);
 
       update_secondaries(payer.value, old_obj, mutable_obj);
 

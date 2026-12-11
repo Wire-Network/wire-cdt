@@ -34,7 +34,7 @@ see the table. See [What abigen describes, and what it refuses](abi-tables.md).
 | Scope | No (table_id isolation) | Yes (required) | No | Yes |
 | Key layout | `[K encoded]` | `[scope:8B][K encoded]` | `[name:8B]` | `[scope:8B][pk:8B]` |
 | Long table names (`_i`) | Yes | Yes | Yes | Yes |
-| Zero-copy | ABI-identical rows | ABI-identical rows | ABI-identical rows | ABI-identical rows |
+| Direct-copy fast path | ABI-identical rows | ABI-identical rows | ABI-identical rows | ABI-identical rows |
 | Lambda emplace | Yes | Yes | No | Yes |
 | auto-increment PK | Yes (`primary_key()`) | Yes (`primary_key()`) | No | `available_primary_key()` |
 | Scope iteration | N/A | `scope_lower_bound()` | N/A | `get_table_by_scope` RPC |

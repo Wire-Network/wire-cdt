@@ -29,6 +29,7 @@
 #include <sysio/kv_scoped_table.hpp>
 #include <sysio/kv_global.hpp>
 #include <sysio/fixed_bytes.hpp>
+#include <sysio/time.hpp>
 
 #include "kv_mock.hpp"
 
@@ -85,6 +86,20 @@ struct padded_val {
    SYSLIB_SERIALIZE(padded_val, (tag)(value))
 };
 
+struct bit_field_val {
+   uint32_t count : 8;
+   SYSLIB_SERIALIZE(bit_field_val, (count))
+};
+
+struct nested_image_val {
+   row_val row;
+   std::array<uint32_t, 2> counters;
+   time_point timestamp;
+   SYSLIB_SERIALIZE(nested_image_val, (row)(counters)(timestamp))
+};
+
+static_assert(!kv::is_fixed_serializable_v<bit_field_val>);
+static_assert(kv::is_fixed_serializable_v<nested_image_val>);
 static_assert(kv::is_fixed_serializable_v<row_val>);
 static_assert(!kv::is_fixed_serializable_v<reordered_val>);
 static_assert(!kv::is_fixed_serializable_v<padded_val>);
@@ -1734,6 +1749,34 @@ SYSIO_TEST_BEGIN(long_secondary_keys_are_reread)
    CHECK_EQUAL(ub == idx.end(), true)
 SYSIO_TEST_END
 
+SYSIO_TEST_BEGIN(direct_copy_values_match_datastream_bytes)
+   begin_case();
+   const auto check_rows = [&]<typename Value>(const Value& value) {
+      constexpr name table_name = "imagerows"_n;
+      constexpr name global_name = "imageglobal"_n;
+      const row_key id{1};
+      kv::table<table_name, row_key, Value> rows(owner);
+      kv::global<global_name, Value> global(owner);
+      rows.upsert(payer, id, value);
+      global.set(value, payer);
+
+      const auto packed = sysio::pack(value);
+      const std::string expected(packed.data(), packed.size());
+      const auto table_key = rows.make_key(id);
+      std::array<char, sizeof(uint64_t)> global_key{};
+      kv::encode_be64(global_key.data(), global_name.value);
+      CHECK_EQUAL(host().rows.at({owner.value, kv::compute_table_id(table_name.value),
+                                 std::string(table_key.data(), table_key.size())}), expected)
+      CHECK_EQUAL(host().rows.at({owner.value, kv::compute_table_id(global_name.value),
+                                 std::string(global_key.data(), global_key.size())}), expected)
+   };
+   const row_val value{0x0102030405060708, payer};
+   check_rows(value);
+   check_rows(nested_image_val{value, {0x01020304, 0x05060708}, time_point(microseconds(1'234'567))});
+   const auto bit_field = sysio::pack(bit_field_val{42});
+   CHECK_EQUAL(bit_field.size(), sizeof(uint32_t))
+SYSIO_TEST_END
+
 SYSIO_TEST_BEGIN(kv_values_use_datastream_bytes)
    begin_case();
    using varuint_table = kv::table<"varrows"_n, row_key, varuint_val>;
@@ -2156,6 +2199,7 @@ int main(int argc, char* argv[]) {
    SYSIO_TEST(scan_rereads_a_value_past_the_buffer);
    SYSIO_TEST(long_keys_survive_every_path);
    SYSIO_TEST(long_secondary_keys_are_reread);
+   SYSIO_TEST(direct_copy_values_match_datastream_bytes);
    SYSIO_TEST(kv_values_use_datastream_bytes);
    SYSIO_TEST(short_stored_row_traps);
    SYSIO_TEST(long_stored_row_reads_its_leading_fields);

@@ -18,7 +18,7 @@ template<typename T>
 constexpr bool abi_image_members(const T*) { return false; }
 
 // The macros opt in only when every byte is covered in datastream order.
-// The exact-match fallback keeps unannotated and custom serializers checked.
+// Unannotated and custom serializers use the datastream path.
 template<typename T>
 struct abi_image {
    static constexpr bool value = std::is_same_v<T, std::remove_cv_t<T>> &&
@@ -40,6 +40,9 @@ constexpr bool image_member(std::size_t offset, std::size_t& next) {
 
 } // namespace sysio::serialization_detail
 
+#define SYSLIB_ABI_IMAGE_ADDRESSABLE( OP, elem ) \
+  OP requires { typename std::enable_if_t<std::is_member_object_pointer_v<decltype(&Row::elem)>>; }
+
 #define SYSLIB_ABI_IMAGE_MEMBER( OP, elem ) \
   OP ::sysio::serialization_detail::image_member<decltype(Row::elem)>(offsetof(Row, elem), next)
 
@@ -59,7 +62,8 @@ constexpr bool image_member(std::size_t offset, std::size_t& next) {
 #define SYSLIB_SERIALIZE( TYPE,  MEMBERS ) \
  friend constexpr bool abi_image_members(const TYPE*) { \
     return []<typename Row>() constexpr { \
-       if constexpr (std::is_standard_layout_v<Row> && std::is_trivially_copyable_v<Row>) { \
+       if constexpr (std::is_standard_layout_v<Row> && std::is_trivially_copyable_v<Row> \
+                     BLUEGRASS_META_FOREACH_SEQ(SYSLIB_ABI_IMAGE_ADDRESSABLE, &&, MEMBERS)) { \
           std::size_t next = 0; \
           return (true BLUEGRASS_META_FOREACH_SEQ(SYSLIB_ABI_IMAGE_MEMBER, &&, MEMBERS)) && next == sizeof(Row); \
        } else { \

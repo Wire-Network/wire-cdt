@@ -274,7 +274,7 @@ inline void erase_row(uint32_t table_id, const void* key, uint32_t key_size) {
 
 // ---------------------------------------------------------------------------
 // ABI-identical rows can skip datastream traversal in both directions.
-template<typename T, typename = void>
+template<typename T>
 struct is_fixed_serializable : std::bool_constant<sysio::serialization_detail::abi_image<T>::value> {};
 
 template<typename T>
