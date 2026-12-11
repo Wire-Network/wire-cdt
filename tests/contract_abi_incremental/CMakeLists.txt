@@ -13,11 +13,12 @@ set(multidir "${CDT_SOURCE_DIR}/tests/unit/test_contracts/multidir")
 add_contract(multidir_contract multidir_contract
    "${multidir}/part_a/multidir_a.cpp" "${multidir}/part_b/multidir_b.cpp")
 add_contract(raw_apply raw_apply raw_apply.cpp)
-add_contract(handwritten handwritten raw_apply.cpp)
-add_custom_command(OUTPUT handwritten.abi
-   COMMAND ${CMAKE_COMMAND} -E copy "${CDT_SOURCE_DIR}/tests/unit/test_contracts/capi/capi_tests.abi" handwritten.abi
-   DEPENDS "${CDT_SOURCE_DIR}/tests/unit/test_contracts/capi/capi_tests.abi" VERBATIM)
-add_custom_target(handwritten_abi DEPENDS handwritten.abi)
+add_subdirectory(handwritten)
+set(supplied_abi "${CDT_SOURCE_DIR}/tests/unit/test_contracts/capi/capi_tests.abi")
+add_custom_command(OUTPUT handwritten/handwritten.abi
+   COMMAND ${CMAKE_COMMAND} -E copy "${supplied_abi}" handwritten/handwritten.abi
+   DEPENDS "${supplied_abi}" VERBATIM)
+add_custom_target(handwritten_abi DEPENDS handwritten/handwritten.abi)
 
 add_custom_command(OUTPUT hello-copy.abi
    COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_BINARY_DIR}/hello.abi" hello-copy.abi

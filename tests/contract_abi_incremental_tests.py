@@ -24,7 +24,7 @@ def main(cdt, repo, include, generator):
         build_target("handwritten_abi")
         build_target("handwritten")
         supplied = repo / "tests/unit/test_contracts/capi/capi_tests.abi"
-        if (build / "handwritten.abi").read_bytes() != supplied.read_bytes():
+        if (build / "handwritten/handwritten.abi").read_bytes() != supplied.read_bytes():
             raise AssertionError("Contract build changed the supplied ABI")
 
         contracts = {

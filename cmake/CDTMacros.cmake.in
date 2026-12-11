@@ -117,14 +117,31 @@ function(_cdt_track_ricardian_files TARGET PREFIX)
   set_property(SOURCE ${contract_sources} APPEND PROPERTY OBJECT_DEPENDS "${manifest}" ${contracts})
 endfunction()
 
-# Expose the link as the producer for file consumers unless the project
-# supplies its own ABI build rule. Check after all targets have been declared.
+# Ninja needs an explicit edge for file consumers even on a clean build.
+# Delay registration until projects have had a chance to provide their own
+# ABI anywhere in the tree. GENERATED is directory-scoped on older CMake.
 # @param TARGET The contract target
 function(_cdt_add_abi_target TARGET)
-  get_source_file_property(generated "${CMAKE_CURRENT_BINARY_DIR}/${TARGET}.abi" GENERATED)
-  if(NOT generated AND NOT TARGET "${TARGET}.abi")
-    add_custom_target(${TARGET}.abi DEPENDS ${TARGET})
+  if(TARGET "${TARGET}.abi" OR TARGET "${TARGET}.contract-abi")
+    return()
   endif()
+  get_target_property(binary_dir ${TARGET} BINARY_DIR)
+  set(abi "${binary_dir}/${TARGET}.abi")
+  set(directories "${CMAKE_SOURCE_DIR}")
+  while(directories)
+    list(POP_FRONT directories directory)
+    get_source_file_property(generated "${abi}" DIRECTORY "${directory}" GENERATED)
+    if(generated)
+      return()
+    endif()
+    get_property(children DIRECTORY "${directory}" PROPERTY SUBDIRECTORIES)
+    list(APPEND directories ${children})
+  endwhile()
+
+  # This command-less rule forwards the file dependency to the one linker
+  # invocation. Ninja clean leaves project-supplied ABI files alone.
+  add_custom_command(OUTPUT "${abi}" DEPENDS ${TARGET})
+  add_custom_target(${TARGET}.contract-abi DEPENDS "${abi}")
 endfunction()
 
 # Adds a smart contract target
@@ -170,9 +187,10 @@ macro(add_contract CONTRACT_NAME TARGET)
     unset(_cdt_abi_ref)
     unset(_cdt_abi_stamp)
 
-    if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.19)
-      # Expand the target name now, before this directory's deferred calls run.
-      cmake_language(EVAL CODE "cmake_language(DEFER CALL _cdt_add_abi_target [[${TARGET}]])")
+    if(CMAKE_GENERATOR MATCHES "Ninja" AND CMAKE_VERSION VERSION_GREATER_EQUAL 3.19)
+      # Capture the target name now and check ownership at the end of the top directory.
+      cmake_language(EVAL CODE
+        "cmake_language(DEFER DIRECTORY \"\${CMAKE_SOURCE_DIR}\" CALL _cdt_add_abi_target [[${TARGET}]])")
     endif()
 
     _cdt_track_ricardian_files(${TARGET} "${CMAKE_CURRENT_SOURCE_DIR}/${CONTRACT_NAME}")
