@@ -99,6 +99,24 @@ macro(set_cdt_include_directories TARGET)
   )
 endmacro()
 
+# Recompile when Ricardian inputs change, including when one disappears from the glob.
+# @param TARGET The contract target that generates the ABI
+# @param PREFIX The path pattern preceding .contracts.md or .clauses.md
+function(_cdt_track_ricardian_files TARGET PREFIX)
+  file(GLOB contracts CONFIGURE_DEPENDS "${PREFIX}.contracts.md" "${PREFIX}.clauses.md")
+  get_target_property(binary_dir ${TARGET} BINARY_DIR)
+  set(manifest "${binary_dir}/CMakeFiles/${TARGET}.ricardian-files")
+  get_property(tracking TARGET ${TARGET} PROPERTY CDT_RICARDIAN_FILES SET)
+  if(NOT tracking)
+    # Generate once, after all Ricardian directories for the target have been registered.
+    set_property(TARGET ${TARGET} PROPERTY CDT_RICARDIAN_FILES "")
+    file(GENERATE OUTPUT "${manifest}" CONTENT "$<TARGET_PROPERTY:${TARGET},CDT_RICARDIAN_FILES>\n")
+  endif()
+  set_property(TARGET ${TARGET} APPEND PROPERTY CDT_RICARDIAN_FILES ${contracts})
+  get_target_property(contract_sources ${TARGET} SOURCES)
+  set_property(SOURCE ${contract_sources} APPEND PROPERTY OBJECT_DEPENDS "${manifest}" ${contracts})
+endfunction()
+
 # Adds a smart contract target
 # @param CONTRACT_NAME The name of the contract
 # @param TARGET The target name
@@ -123,10 +141,7 @@ macro(add_contract CONTRACT_NAME TARGET)
     target_compile_options(${TARGET} PUBLIC -abigen_output=${BINOUTPUT}/${TARGET}.abi)
     target_compile_options(${TARGET} PUBLIC -contract ${CONTRACT_NAME})
 
-    file(GLOB contracts ${CMAKE_CURRENT_SOURCE_DIR}/${CONTRACT_NAME}.contracts.md ${CMAKE_CURRENT_SOURCE_DIR}/${CONTRACT_NAME}.clauses.md)
-    if(contracts)
-      set_source_files_properties(${ARGN} PROPERTIES OBJECT_DEPENDS ${contracts})
-    endif()
+    _cdt_track_ricardian_files(${TARGET} "${CMAKE_CURRENT_SOURCE_DIR}/${CONTRACT_NAME}")
     set_cdt_include_directories(${TARGET})
   else()
     add_executable(${TARGET} ${ARGN})
@@ -145,11 +160,7 @@ define_property(TARGET PROPERTY PROTOBUF_DIR BRIEF_DOCS "protobuf root directory
 macro(target_ricardian_directory TARGET DIR)
   if(CMAKE_SYSTEM_PROCESSOR MATCHES "wasm")
     target_compile_options(${TARGET} PUBLIC -R${DIR})
-    file(GLOB contracts ${DIR}/*.contracts.md ${DIR}/*.clauses.md)
-    get_target_property(contract_sources ${TARGET} SOURCES)
-    if(contracts)
-      set_source_files_properties(${contract_sources} PROPERTIES OBJECT_DEPENDS "${contracts}")
-    endif()
+    _cdt_track_ricardian_files(${TARGET} "${DIR}/*")
   endif()
 endmacro()
 
