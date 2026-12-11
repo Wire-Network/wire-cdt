@@ -1,5 +1,7 @@
 #include <sysio/sysio.hpp>
 #include <sysio/kv_global.hpp>
+#include <sysio/kv_table.hpp>
+#include <sysio/kv_multi_index.hpp>
 
 using namespace sysio;
 
@@ -7,7 +9,7 @@ class [[sysio::contract("kv_global_tests")]] kv_global_tests : public contract {
 public:
    using contract::contract;
 
-   // ── Trivially-copyable value (exercises is_fixed_serializable fast path) ──
+   // ── Fixed-width value ──
 
    struct [[sysio::table("podcfg")]] pod_cfg {
       uint64_t rate;
@@ -16,7 +18,7 @@ public:
    };
    using pod_global = kv::global<"podcfg"_n, pod_cfg>;
 
-   // ── Non-trivially-copyable value (string field, exercises datastream path) ──
+   // ── Variable-width value ──
 
    struct [[sysio::table("strcfg")]] str_cfg {
       uint64_t    version;
@@ -24,6 +26,42 @@ public:
       SYSLIB_SERIALIZE(str_cfg, (version)(label))
    };
    using str_global = kv::global<"strcfg"_n, str_cfg>;
+
+   static constexpr uint32_t four_byte_varuint = 1u << 21;
+
+   struct var_key {
+      uint64_t id;
+      SYSLIB_SERIALIZE(var_key, (id))
+   };
+
+   struct [[sysio::table("varrows")]] var_row {
+      unsigned_int value{four_byte_varuint};
+      SYSLIB_SERIALIZE(var_row, (value))
+   };
+   using var_table = kv::table<"varrows"_n, var_key, var_row>;
+   static constexpr uint64_t var_row_id = 1;
+
+   struct [[sysio::table("hashrows")]] hash_row {
+      checksum256 hash;
+      uint64_t primary_key() const { return var_row_id; }
+      SYSLIB_SERIALIZE(hash_row, (hash))
+   };
+   using hash_table = kv_multi_index<"hashrows"_n, hash_row>;
+   static_assert(sizeof(hash_row) == 32);
+
+   [[sysio::action]]
+   void writerows() {
+      var_table rows(get_self());
+      rows.emplace(get_self(), var_key{var_row_id}, var_row{});
+      check(rows.get(var_key{var_row_id}).value.value == four_byte_varuint, "varrows read mismatch");
+
+      std::array<uint8_t, 32> bytes{};
+      for (size_t i = 0; i < bytes.size(); ++i) bytes[i] = i + 1;
+      const checksum256 expected(bytes);
+      hash_table hashes(get_self(), 0);
+      hashes.emplace(get_self(), [&](auto& row) { row.hash = expected; });
+      check(hashes.get(var_row_id).hash == expected, "hashrows read mismatch");
+   }
 
    // ── POD: set / get / exists / remove ─────────────────────────────────────
 

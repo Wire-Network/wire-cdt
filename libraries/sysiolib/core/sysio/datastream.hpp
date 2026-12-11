@@ -674,8 +674,7 @@ datastream<Stream>& operator >> ( datastream<Stream>& ds, T (&v)[N] ) {
  *  Serialize a fixed size std::array
  *
  *  An array of a cv-unqualified arithmetic type other than bool is written in one call, any other array one element at
- *  a time. Not constexpr: a constant pack_size would let kv::is_fixed_serializable_v move structs holding arrays onto
- *  the memcpy path of kv::table and kv::global.
+ *  a time.
  *
  *  @pre The array does not overlap the stream bytes it is written to
  *  @param ds - The stream to write

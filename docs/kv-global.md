@@ -12,7 +12,7 @@
 
 Each `global` instance receives a unique `table_id` (uint16, DJB2 hash), providing per-table namespace isolation.
 
-- **Zero-copy** for `trivially_copyable` types (compile-time `sizeof(T)` buffer)
+- **Direct-copy fast path** for values whose object bytes match the ABI encoding
 - Falls back to stack-first serialization for complex types (strings, vectors)
 - Multiple globals with different names are independent
 

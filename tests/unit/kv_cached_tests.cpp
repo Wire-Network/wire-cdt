@@ -73,19 +73,14 @@ inline bool operator==(const blob_state& a, const blob_state& b) {
 static_assert(!sysio::kv::is_fixed_serializable_v<blob_state>,
               "blob_state must exercise kv::global's packed path");
 
-/// Holds a std::array, whose pack_size is not a constant expression, so kv::global packs it although
-/// sizeof == pack_size.
+/// A fixed array and counter whose contiguous object bytes match the datastream.
 struct array_state {
    std::array<uint8_t, 8> bytes{};
    uint64_t               counter = 0;
 
    SYSLIB_SERIALIZE(array_state, (bytes)(counter))
 };
-static_assert(std::is_trivially_copyable_v<array_state> &&
-              sizeof(array_state) == sizeof(std::array<uint8_t, 8>) + sizeof(uint64_t),
-              "array_state must have no padding, so only its pack_size keeps it off the memcpy path");
-static_assert(!sysio::kv::is_fixed_serializable_v<array_state>,
-              "a struct holding a std::array must keep kv::global's packed path");
+static_assert(sysio::kv::is_fixed_serializable_v<array_state>);
 
 /// A blob whose packed size comfortably exceeds kv_value_stack_size.
 blob_state make_big_blob(uint64_t seed) {
@@ -1198,30 +1193,22 @@ SYSIO_TEST_END
 // Group 3 -- Store conformance
 // ===========================================================================
 
-/// A stored row whose size does not match the fixed-serializable payload must be rejected outright.
-/// kv_get fills min(buffer, stored) bytes but reports the full stored size, so copying sizeof(T) out
-/// of a short row splices whatever the contract's linear memory held into the payload. Deterministic
-/// -- every node builds the same wrong value -- but it reads as authoritative stored data, so trap.
+/// Both readers reject oversized and truncated fixed-width rows.
 SYSIO_TEST_BEGIN(global_rejects_wrong_sized_row)
    begin_kv_case();
-   {
-      pod_global g{test_code};
+   pod_global g{test_code};
+   for (const auto size : {sizeof(pod_state) - 1, sizeof(pod_state) + 1}) {
       g.set(pod_state{1, 2}, payer_a);
+      mock_store().rows.begin()->second.resize(size);
+      CHECK_ASSERT("kv::global: stored value size does not match the fixed-serializable payload", ([&]() {
+         pod_state out;
+         (void)g.try_get(out);
+      }))
+      CHECK_ASSERT("kv::global: stored value size does not match the fixed-serializable payload", ([]() {
+         pod_cached c{test_code};
+         (void)c.exists();
+      }))
    }
-   // Shorten the stored row, as an incompatible earlier version of the payload would have left it.
-   for (auto& row : mock_store().rows) row.second.resize(row.second.size() - 1);
-
-   CHECK_ASSERT("kv::global: stored value size does not match the fixed-serializable payload", ([]() {
-      pod_global g{test_code};
-      pod_state  out;
-      (void)g.try_get(out);
-   }))
-
-   // The cached wrapper loads through the same path, so it inherits the rejection.
-   CHECK_ASSERT("kv::global: stored value size does not match the fixed-serializable payload", ([]() {
-      pod_cached c{test_code};
-      (void)c.exists();
-   }))
 SYSIO_TEST_END
 
 static_assert(std::is_same_v<pod_cached::value_type, pod_state>,

@@ -5,8 +5,6 @@
  * Stores exactly one value per contract, keyed by the table name alone.
  * No scope parameter — the entry is global to the contract account.
  *
- * Uses is_fixed_serializable_v<T> for compile-time zero-copy when T is POD.
- *
  * Usage:
  *   struct config {
  *      uint64_t rate;
@@ -96,28 +94,19 @@ public:
    bool try_get(T& out) const {
       auto k = make_key();
       if constexpr (is_fixed_serializable_v<T>) {
-         char vbuf[sizeof(T)];
-         int32_t sz = ::kv_get(_table_id, code(), k.data, key_size, 0, vbuf, sizeof(T));
-         if (sz < 0) return false;
-         // kv_get fills min(buffer, stored) bytes but returns the FULL stored size, so a row that is
-         // not exactly sizeof(T) must be rejected rather than memcpy'd. Copying sizeof(T) out of a
-         // partially filled buffer splices whatever this contract's linear memory happened to hold
-         // into the payload, so the caller silently gets stale bytes where it expects stored data.
-         // This is not a divergence risk -- linear memory is deterministic, so every node builds the
-         // same wrong value -- but a wrong value that reads as authoritative is worse than a trap. A
-         // size mismatch means the row was written by an incompatible version of this type, so trap
-         // rather than report "absent": silently treating a real row as missing invites the caller
-         // to overwrite it.
-         sysio::check(sz == static_cast<int32_t>(sizeof(T)),
+         char bytes[sizeof(T)];
+         const auto size = ::kv_get(_table_id, code(), k.data, key_size, 0, bytes, sizeof(T));
+         if (size < 0) return false;
+         sysio::check(size == static_cast<int32_t>(sizeof(T)),
                       "kv::global: stored value size does not match the fixed-serializable payload");
-         std::memcpy(&out, vbuf, sizeof(T));
+         std::memcpy(&out, bytes, sizeof(T));
          return true;
       } else {
          return detail::read_row<kv_value_stack_size>(_table_id, code(), k.data, key_size,
-                                                      [&](const char* data, uint32_t size) {
-                                                         sysio::datastream<const char*> ds(data, size);
-                                                         ds >> out;
-                                                      });
+            [&](const char* data, uint32_t size) {
+               sysio::datastream<const char*> ds(data, size);
+               ds >> out;
+            });
       }
    }
 
@@ -133,19 +122,8 @@ public:
     */
    void set(const T& val, sysio::name payer) {
       auto k = make_key();
-      if constexpr (is_fixed_serializable_v<T>) {
-         char vbuf[sizeof(T)];
-         std::memcpy(vbuf, &val, sizeof(T));
-         sysio::check(::kv_set(_table_id, payer.value, k.data, key_size, vbuf, sizeof(T),
-                               kv_set_upsert) == kv_status_ok, msg::write_refused);
-      } else {
-         uint32_t sz = sysio::pack_size(val);
-         ser_buf buf(sz);
-         sysio::datastream<char*> ds(buf.data(), sz);
-         ds << val;
-         sysio::check(::kv_set(_table_id, payer.value, k.data, key_size, buf.data(), sz,
-                               kv_set_upsert) == kv_status_ok, msg::write_refused);
-      }
+      sysio::check(kv::write_value(_table_id, payer.value, k.data, key_size, val, kv_set_upsert) ==
+                   kv_status_ok, msg::write_refused);
    }
 
    /// Removes the stored value, in one kv_erase. A silent no-op if not set: a missing row is the

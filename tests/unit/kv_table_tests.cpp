@@ -29,6 +29,8 @@
 #include <sysio/kv_scoped_table.hpp>
 #include <sysio/kv_global.hpp>
 #include <sysio/fixed_bytes.hpp>
+#include <sysio/time.hpp>
+#include <sysio/asset.hpp>
 
 #include "kv_mock.hpp"
 
@@ -64,6 +66,56 @@ struct row_val {
    name     holder;
    SYSLIB_SERIALIZE(row_val, (balance)(holder))
 };
+
+// This default occupies four bytes both as an object and as a varuint, even
+// though its packed bytes differ and other values pack to different sizes.
+constexpr uint32_t four_byte_varuint = 1u << 21;
+struct varuint_val {
+   unsigned_int value{four_byte_varuint};
+   SYSLIB_SERIALIZE(varuint_val, (value))
+};
+
+struct reordered_val {
+   uint32_t first;
+   uint32_t second;
+   SYSLIB_SERIALIZE(reordered_val, (second)(first))
+};
+
+struct padded_val {
+   uint8_t tag;
+   uint32_t value;
+   SYSLIB_SERIALIZE(padded_val, (tag)(value))
+};
+
+struct bit_field_val {
+   uint32_t count : 8;
+   SYSLIB_SERIALIZE(bit_field_val, (count))
+};
+
+struct nested_image_val {
+   row_val row;
+   std::array<uint32_t, 2> counters;
+   time_point timestamp;
+   SYSLIB_SERIALIZE(nested_image_val, (row)(counters)(timestamp))
+};
+
+struct token_stat_val {
+   asset supply;
+   asset maximum;
+   name issuer;
+   SYSLIB_SERIALIZE(token_stat_val, (supply)(maximum)(issuer))
+};
+
+static_assert(kv::is_fixed_serializable_v<symbol_code>);
+static_assert(kv::is_fixed_serializable_v<symbol>);
+static_assert(kv::is_fixed_serializable_v<asset>);
+static_assert(kv::is_fixed_serializable_v<token_stat_val>);
+static_assert(!kv::is_fixed_serializable_v<bit_field_val>);
+static_assert(kv::is_fixed_serializable_v<nested_image_val>);
+static_assert(kv::is_fixed_serializable_v<row_val>);
+static_assert(!kv::is_fixed_serializable_v<reordered_val>);
+static_assert(!kv::is_fixed_serializable_v<padded_val>);
+static_assert(!kv::is_fixed_serializable_v<varuint_val>);
 
 /// Variable-size, so a value can overflow kv_value_stack_size and take the heap path.
 struct text_val {
@@ -1709,6 +1761,68 @@ SYSIO_TEST_BEGIN(long_secondary_keys_are_reread)
    CHECK_EQUAL(ub == idx.end(), true)
 SYSIO_TEST_END
 
+SYSIO_TEST_BEGIN(direct_copy_values_match_datastream_bytes)
+   begin_case();
+   const auto check_rows = [&]<typename Value>(const Value& value) {
+      constexpr name table_name = "imagerows"_n;
+      constexpr name global_name = "imageglobal"_n;
+      const row_key id{1};
+      kv::table<table_name, row_key, Value> rows(owner);
+      kv::global<global_name, Value> global(owner);
+      rows.upsert(payer, id, value);
+      global.set(value, payer);
+
+      const auto packed = sysio::pack(value);
+      const std::string expected(packed.data(), packed.size());
+      const auto table_key = rows.make_key(id);
+      std::array<char, sizeof(uint64_t)> global_key{};
+      kv::encode_be64(global_key.data(), global_name.value);
+      CHECK_EQUAL(host().rows.at({owner.value, kv::compute_table_id(table_name.value),
+                                 std::string(table_key.data(), table_key.size())}), expected)
+      CHECK_EQUAL(host().rows.at({owner.value, kv::compute_table_id(global_name.value),
+                                 std::string(global_key.data(), global_key.size())}), expected)
+   };
+   const row_val value{0x0102030405060708, payer};
+   check_rows(value);
+   check_rows(nested_image_val{value, {0x01020304, 0x05060708}, time_point(microseconds(1'234'567))});
+   const symbol_code code{"WIRE"};
+   const symbol currency{code, 9};
+   check_rows(code);
+   check_rows(currency);
+   check_rows(asset{-123'456'789, currency});
+   check_rows(token_stat_val{{123'456'789, currency}, {999'999'999, currency}, payer});
+   const auto bit_field = sysio::pack(bit_field_val{42});
+   CHECK_EQUAL(bit_field.size(), sizeof(uint32_t))
+SYSIO_TEST_END
+
+SYSIO_TEST_BEGIN(kv_values_use_datastream_bytes)
+   begin_case();
+   using varuint_table = kv::table<"varrows"_n, row_key, varuint_val>;
+   const row_key id{1};
+   varuint_table t(owner);
+   const auto key = t.make_key(id);
+   const kv_mock::store::row_key table_row{
+      owner.value, kv::compute_table_id("varrows"_n.value), std::string(key.data(), key.size())
+   };
+   t.emplace(payer, id, varuint_val{});
+   const auto packed = sysio::pack(varuint_val{});
+   const std::string abi_bytes(packed.data(), packed.size());
+   CHECK_EQUAL(host().rows.at(table_row), abi_bytes)
+   CHECK_EQUAL(t.get(id).value.value, four_byte_varuint)
+   CHECK_EQUAL(t.begin()->value.value, four_byte_varuint)
+
+   constexpr uint32_t short_varuint = 127;
+   constexpr uint32_t long_varuint = 1u << 28;
+   for (const uint32_t value : {short_varuint, long_varuint}) {
+      const varuint_val replacement{unsigned_int{value}};
+      t.modify(payer, id, [&](auto& row) { row = replacement; });
+      const auto bytes = sysio::pack(replacement);
+      CHECK_EQUAL(host().rows.at(table_row), std::string(bytes.data(), bytes.size()))
+      CHECK_EQUAL(t.get(id).value.value, value)
+      CHECK_EQUAL(t.begin()->value.value, value)
+   }
+SYSIO_TEST_END
+
 // A row shorter than a fixed-size value traps rather than read past what was stored.
 SYSIO_TEST_BEGIN(short_stored_row_traps)
    begin_case();
@@ -2103,6 +2217,8 @@ int main(int argc, char* argv[]) {
    SYSIO_TEST(scan_rereads_a_value_past_the_buffer);
    SYSIO_TEST(long_keys_survive_every_path);
    SYSIO_TEST(long_secondary_keys_are_reread);
+   SYSIO_TEST(direct_copy_values_match_datastream_bytes);
+   SYSIO_TEST(kv_values_use_datastream_bytes);
    SYSIO_TEST(short_stored_row_traps);
    SYSIO_TEST(long_stored_row_reads_its_leading_fields);
    SYSIO_TEST(secondary_bounds_stay_in_scope);

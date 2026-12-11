@@ -273,17 +273,9 @@ inline void erase_row(uint32_t table_id, const void* key, uint32_t key_size) {
 } // namespace detail
 
 // ---------------------------------------------------------------------------
-// Compile-time check: is T trivially copyable with sizeof == pack_size?
-// When true, serialization is just memcpy of sizeof(T) bytes — no dynamic sizing.
-// ---------------------------------------------------------------------------
-template<typename T, typename = void>
-struct is_fixed_serializable : std::false_type {};
-
+// ABI-identical rows can skip datastream traversal in both directions.
 template<typename T>
-struct is_fixed_serializable<T, std::enable_if_t<
-   std::is_trivially_copyable_v<T> && std::is_default_constructible_v<T>
-   && (sizeof(T) == sysio::pack_size(T{}))
->> : std::true_type {};
+struct is_fixed_serializable : std::bool_constant<sysio::serialization_detail::abi_image<T>::value> {};
 
 template<typename T>
 inline constexpr bool is_fixed_serializable_v = is_fixed_serializable<T>::value;
@@ -307,15 +299,13 @@ inline uint64_t decode_be64(const char* buf) {
    return v;
 }
 
-/// A value's stored bytes: a plain copy when that is what it packs to, its packed form otherwise.
+/// Store the value in ABI datastream format so table queries can decode it.
 template<typename T>
 ser_buf serialize_value(const T& value) {
-   if constexpr (std::is_trivially_copyable<T>::value) {
-      if (sizeof(T) == sysio::pack_size(value)) {
-         ser_buf buf(sizeof(T));
-         std::memcpy(buf.data(), &value, sizeof(T));
-         return buf;
-      }
+   if constexpr (is_fixed_serializable_v<T>) {
+      ser_buf buf(sizeof(T));
+      std::memcpy(buf.data(), &value, sizeof(T));
+      return buf;
    }
    uint32_t sz = sysio::pack_size(value);
    ser_buf buf(sz);
@@ -324,16 +314,24 @@ ser_buf serialize_value(const T& value) {
    return buf;
 }
 
-/// The value serialize_value stored as \p data.
-///
-/// A row of exactly sizeof(T) bytes of a trivially copyable \p T is copied. Any other row goes through the
-/// datastream, which traps when \p data runs out and ignores whatever \p data holds after the last field, so a
-/// row longer than \p T reads its leading fields. Contracts may read rows a wider struct wrote, so this stays.
+/// Store a value without a scratch copy when its object bytes are already the ABI bytes.
+template<typename T>
+int32_t write_value(uint32_t table, uint64_t payer, const char* key, uint32_t key_size,
+                    const T& value, kv_set_mode mode) {
+   if constexpr (is_fixed_serializable_v<T>) {
+      return ::kv_set(table, payer, key, key_size, &value, sizeof(T), mode);
+   } else {
+      const auto bytes = serialize_value(value);
+      return ::kv_set(table, payer, key, key_size, bytes.data(), bytes.size(), mode);
+   }
+}
+
+/// Read a packed value, leaving any trailing fields unread for prefix projections.
 template<typename T>
 T deserialize_value(const char* data, size_t size) {
    T value;
-   if constexpr (std::is_trivially_copyable<T>::value) {
-      if (size == sizeof(T)) {
+   if constexpr (is_fixed_serializable_v<T>) {
+      if (size >= sizeof(T)) {
          std::memcpy(&value, data, sizeof(T));
          return value;
       }

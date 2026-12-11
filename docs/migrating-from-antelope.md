@@ -781,7 +781,7 @@ None of this is required to ship. Do it after the contract builds, deploys and p
 - **[`kv::scoped_table`](kv-scoped-table.md)** — the lowest-friction upgrade from `multi_index`:
   identical scope semantics and byte-identical primary keys, without the object-cache overhead.
 - **[`kv::table`](kv-table.md) and [`kv::global`](kv-global.md)** — user-defined key structs and
-  single-value config, with zero-copy serialization for trivially-copyable POD values.
+  single-value config, with direct-copy serialization for ABI-identical values.
 - **Long table names** via the `_i` literal — `a-zA-Z0-9_.`, with no length limit.
 - **[Protocol Buffers](protocol-buffers.md)** — protobuf-encoded action data via `sysio::pb<T>`, with
   the `FileDescriptorSet` embedded in the ABI so clients can decode it. Useful when you need schema

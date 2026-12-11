@@ -261,14 +261,7 @@ class table_impl {
    /// Write a value at an encoded key. One kv_set.
    /// @return the status kv_set returned, which the caller turns into its own message
    int32_t write_value(uint64_t payer, const char* key, uint32_t key_size, const V& value, kv_set_mode mode) const {
-      if constexpr (is_fixed_serializable_v<V>) {
-         char vbuf[sizeof(V)];
-         std::memcpy(vbuf, &value, sizeof(V));
-         return ::kv_set(_table_id, payer, key, key_size, vbuf, sizeof(V), mode);
-      } else {
-         auto v = serialize_value(value);
-         return ::kv_set(_table_id, payer, key, key_size, v.data(), v.size(), mode);
-      }
+      return kv::write_value(_table_id, payer, key, key_size, value, mode);
    }
 
 protected:

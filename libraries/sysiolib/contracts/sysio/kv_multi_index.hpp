@@ -689,14 +689,12 @@ public:
 
       uint64_t pk = to_pk_uint64(obj.primary_key());
       auto key = make_pk(pk);
-      auto value = kv::serialize_value(obj);
 
       // Insert mode rejects a duplicate primary key in the one search that stores the row.
       // Without it the row would be silently overwritten, and store_secondaries would leave
       // the old (sec_key -> pri_key) mapping pointing at a row whose secondary value has
       // changed. kv::table::emplace inserts the same way.
-      check(::kv_set(_table_id, payer.value, key.data, key_size, value.data(), value.size(),
-                     kv_set_insert) == kv_status_ok,
+      check(kv::write_value(_table_id, payer.value, key.data, key_size, obj, kv_set_insert) == kv_status_ok,
             "object with the same primary key already exists");
       store_secondaries(payer.value, obj);
 
@@ -729,10 +727,9 @@ public:
 
       uint64_t pk = to_pk_uint64(mutable_obj.primary_key());
       auto key = make_pk(pk);
-      auto value = kv::serialize_value(mutable_obj);
       // Update mode refuses a row that has since gone, which an upsert would write back.
-      check(::kv_set(_table_id, payer.value, key.data, key_size, value.data(), value.size(),
-                     kv_set_update) == kv_status_ok, kv::msg::row_not_modified);
+      check(kv::write_value(_table_id, payer.value, key.data, key_size, mutable_obj, kv_set_update) == kv_status_ok,
+            kv::msg::row_not_modified);
 
       update_secondaries(payer.value, old_obj, mutable_obj);
 
