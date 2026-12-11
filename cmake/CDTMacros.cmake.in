@@ -143,19 +143,26 @@ macro(add_contract CONTRACT_NAME TARGET)
 
     # cdt-ld emits the merged ABI at link time. Raw apply() contracts can
     # legitimately have no ABI. Track the file when it exists: a dangling
-    # reference rebuilds this link dependency and schedules exactly one relink.
+    # reference rebuilds the stamp and schedules exactly one relink. Depend on
+    # the stamp's pre-link timestamp, since the ABI is written during the link.
     set(_cdt_abi_ref "${BINOUTPUT}/CMakeFiles/${TARGET}.abi-ref")
-    add_custom_command(OUTPUT "${_cdt_abi_ref}"
+    set(_cdt_abi_stamp "${BINOUTPUT}/CMakeFiles/${TARGET}.abi-stamp")
+    add_custom_command(OUTPUT "${_cdt_abi_stamp}" "${_cdt_abi_ref}"
       COMMAND ${CMAKE_COMMAND} -E remove -f "${_cdt_abi_ref}"
-      COMMAND ${CMAKE_COMMAND} -E touch "${_cdt_abi_ref}"
+      COMMAND ${CMAKE_COMMAND} -E touch "${_cdt_abi_ref}" "${_cdt_abi_stamp}"
       VERBATIM)
-    target_sources(${TARGET} PRIVATE "${_cdt_abi_ref}")
-    set_property(TARGET ${TARGET} APPEND PROPERTY LINK_DEPENDS "${_cdt_abi_ref}")
+    target_sources(${TARGET} PRIVATE "${_cdt_abi_stamp}")
+    set_property(TARGET ${TARGET} APPEND PROPERTY LINK_DEPENDS "${_cdt_abi_stamp}")
     add_custom_command(TARGET ${TARGET} POST_BUILD
       COMMAND sh -c [[if test -f "$1"; then ln -sf "$1" "$2"; fi]]
         sh "${BINOUTPUT}/${TARGET}.abi" "${_cdt_abi_ref}"
       VERBATIM)
     unset(_cdt_abi_ref)
+    unset(_cdt_abi_stamp)
+
+    # Order file consumers after the single ABI producer without making clean
+    # remove an ABI supplied by configure_file() for a raw contract.
+    add_custom_target(${TARGET}.abi DEPENDS ${TARGET})
 
     _cdt_track_ricardian_files(${TARGET} "${CMAKE_CURRENT_SOURCE_DIR}/${CONTRACT_NAME}")
     set_cdt_include_directories(${TARGET})

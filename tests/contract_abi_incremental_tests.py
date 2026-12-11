@@ -26,26 +26,34 @@ def main(cdt, repo, include, generator):
             "multidir_contract": {"seta", "setb"},
             "raw_apply": set(),
         }
+        build_target("consume_abi")
+        if (build / "hello-copy.abi").read_bytes() != (build / "hello.abi").read_bytes():
+            raise AssertionError("File dependency consumed the wrong ABI")
         for target, actions in contracts.items():
             abi = build / f"{target}.abi"
             wasm = build / f"{target}.wasm"
             build_target(target)
             objects = list((build / "CMakeFiles" / f"{target}.dir").rglob("*.obj"))
-            assert objects, f"No contract objects found for {target}"
+            if not objects:
+                raise AssertionError(f"No contract objects found for {target}")
             object_times = [obj.stat().st_mtime_ns for obj in objects]
             if actions:
                 clean = abi.read_bytes()
-                assert {entry["name"] for entry in json.loads(clean)["actions"]} == actions
+                if {entry["name"] for entry in json.loads(clean)["actions"]} != actions:
+                    raise AssertionError(f"Unexpected actions in {abi}")
                 abi.unlink()
                 build_target(target)
-                assert abi.read_bytes() == clean, f"{abi} differs from clean build"
-            else:
-                assert not abi.exists(), f"Unexpected ABI for {target}"
+                if abi.read_bytes() != clean:
+                    raise AssertionError(f"{abi} differs from clean build")
+            elif abi.exists():
+                raise AssertionError(f"Unexpected ABI for {target}")
 
             linked = wasm.stat().st_mtime_ns
             build_target(target)
-            assert wasm.stat().st_mtime_ns == linked, f"Unchanged {target} relinked"
-            assert [obj.stat().st_mtime_ns for obj in objects] == object_times, f"{target} recompiled"
+            if wasm.stat().st_mtime_ns != linked:
+                raise AssertionError(f"Unchanged {target} relinked")
+            if [obj.stat().st_mtime_ns for obj in objects] != object_times:
+                raise AssertionError(f"{target} recompiled")
 
 
 if __name__ == "__main__":
