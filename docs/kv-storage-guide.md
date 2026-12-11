@@ -34,7 +34,7 @@ see the table. See [What abigen describes, and what it refuses](abi-tables.md).
 | Scope | No (table_id isolation) | Yes (required) | No | Yes |
 | Key layout | `[K encoded]` | `[scope:8B][K encoded]` | `[name:8B]` | `[scope:8B][pk:8B]` |
 | Long table names (`_i`) | Yes | Yes | Yes | Yes |
-| Zero-copy | Yes (trivially_copyable) | Yes | Yes | Yes |
+| Zero-copy | ABI-identical rows | ABI-identical rows | ABI-identical rows | ABI-identical rows |
 | Lambda emplace | Yes | Yes | No | Yes |
 | auto-increment PK | Yes (`primary_key()`) | Yes (`primary_key()`) | No | `available_primary_key()` |
 | Scope iteration | N/A | `scope_lower_bound()` | N/A | `get_table_by_scope` RPC |
@@ -158,8 +158,6 @@ Extra RAM versus the 8 B uint64 baseline grows linearly in row count, secondary 
 KV tables, multi-index containers, and globals store the bytes described by the ABI. For ABI-identical values, writes pass the object bytes directly to the host and reads can copy them without traversing the datastream fields.
 
 For a struct declared with `SYSLIB_SERIALIZE`, the compile-time check requires recursively eligible fields in serialization order, packed contiguously from offset zero through the end of the object. Integral and IEEE single- and double-precision fields qualify, with the exception of bool. Supported fixed-size `std::array` values qualify if their elements qualify and there is no extra storage. Padded or reordered structs, varints, and custom encodings follow the datastream path.
-
-Recreate any development rows whose previous object representation differs from their ABI encoding.
 
 ## ABI Output
 

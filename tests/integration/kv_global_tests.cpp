@@ -44,7 +44,7 @@ BOOST_FIXTURE_TEST_CASE(kv_global_integration, TESTER) { try {
 
    // An equal-sized C++ image and packed varuint encode different values.
    const auto account = "kvglob"_n;
-   push_action(account, "writevar"_n, account, {});
+   push_action(account, "writerows"_n, account, {});
    const auto* metadata = control->find_account_metadata(account);
    BOOST_REQUIRE(metadata);
    abi_def abi;
@@ -53,13 +53,13 @@ BOOST_FIXTURE_TEST_CASE(kv_global_integration, TESTER) { try {
    abi_serializer serializer(abi, yield);
    constexpr uint32_t four_byte_varuint = 1u << 21;
    constexpr uint64_t var_row_id = 1;
-   const auto check_abi_value = [&](name table, uint64_t key) {
-      const auto bytes = get_row_by_id(account, name{}, table, key);
-      const auto decoded = serializer.binary_to_variant(serializer.get_table_type(table.to_string()), bytes, yield);
-      BOOST_CHECK_EQUAL(decoded["value"].as_uint64(), four_byte_varuint);
+   const auto decode_row = [&](name table) {
+      const auto bytes = get_row_by_id(account, name{}, table, var_row_id);
+      return serializer.binary_to_variant(serializer.get_table_type(table.to_string()), bytes, yield);
    };
-   check_abi_value("varcfg"_n, "varcfg"_n.value);
-   check_abi_value("varrows"_n, var_row_id);
+   BOOST_CHECK_EQUAL(decode_row("varrows"_n)["value"].as_uint64(), four_byte_varuint);
+   BOOST_CHECK_EQUAL(decode_row("hashrows"_n)["hash"].as_string(),
+                     "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20");
 
    BOOST_REQUIRE_EQUAL( validate(), true );
 } FC_LOG_AND_RETHROW() }

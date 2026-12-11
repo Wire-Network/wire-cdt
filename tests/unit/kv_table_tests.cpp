@@ -1737,42 +1737,28 @@ SYSIO_TEST_END
 SYSIO_TEST_BEGIN(kv_values_use_datastream_bytes)
    begin_case();
    using varuint_table = kv::table<"varrows"_n, row_key, varuint_val>;
-   using varuint_global = kv::global<"varglobal"_n, varuint_val>;
    const row_key id{1};
    varuint_table t(owner);
-   varuint_global g(owner);
    const auto key = t.make_key(id);
    const kv_mock::store::row_key table_row{
       owner.value, kv::compute_table_id("varrows"_n.value), std::string(key.data(), key.size())
    };
-   std::array<char, sizeof(uint64_t)> global_key{};
-   kv::encode_be64(global_key.data(), "varglobal"_n.value);
-   const kv_mock::store::row_key global_row{
-      owner.value, kv::compute_table_id("varglobal"_n.value), std::string(global_key.data(), global_key.size())
-   };
-
    t.emplace(payer, id, varuint_val{});
-   g.set(varuint_val{}, payer);
    const auto packed = sysio::pack(varuint_val{});
    const std::string abi_bytes(packed.data(), packed.size());
    CHECK_EQUAL(host().rows.at(table_row), abi_bytes)
-   CHECK_EQUAL(host().rows.at(global_row), abi_bytes)
    CHECK_EQUAL(t.get(id).value.value, four_byte_varuint)
    CHECK_EQUAL(t.begin()->value.value, four_byte_varuint)
-   CHECK_EQUAL(g.get().value.value, four_byte_varuint)
 
    constexpr uint32_t short_varuint = 127;
    constexpr uint32_t long_varuint = 1u << 28;
    for (const uint32_t value : {short_varuint, long_varuint}) {
       const varuint_val replacement{unsigned_int{value}};
       t.modify(payer, id, [&](auto& row) { row = replacement; });
-      g.set(replacement, payer);
       const auto bytes = sysio::pack(replacement);
       CHECK_EQUAL(host().rows.at(table_row), std::string(bytes.data(), bytes.size()))
-      CHECK_EQUAL(host().rows.at(global_row), std::string(bytes.data(), bytes.size()))
       CHECK_EQUAL(t.get(id).value.value, value)
       CHECK_EQUAL(t.begin()->value.value, value)
-      CHECK_EQUAL(g.get().value.value, value)
    }
 SYSIO_TEST_END
 

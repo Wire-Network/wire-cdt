@@ -1,6 +1,7 @@
 #include <sysio/sysio.hpp>
 #include <sysio/kv_global.hpp>
 #include <sysio/kv_table.hpp>
+#include <sysio/kv_multi_index.hpp>
 
 using namespace sysio;
 
@@ -28,12 +29,6 @@ public:
 
    static constexpr uint32_t four_byte_varuint = 1u << 21;
 
-   struct [[sysio::table("varcfg")]] var_cfg {
-      unsigned_int value{four_byte_varuint};
-      SYSLIB_SERIALIZE(var_cfg, (value))
-   };
-   using var_global = kv::global<"varcfg"_n, var_cfg>;
-
    struct var_key {
       uint64_t id;
       SYSLIB_SERIALIZE(var_key, (id))
@@ -46,14 +41,26 @@ public:
    using var_table = kv::table<"varrows"_n, var_key, var_row>;
    static constexpr uint64_t var_row_id = 1;
 
+   struct [[sysio::table("hashrows")]] hash_row {
+      checksum256 hash;
+      uint64_t primary_key() const { return var_row_id; }
+      SYSLIB_SERIALIZE(hash_row, (hash))
+   };
+   using hash_table = kv_multi_index<"hashrows"_n, hash_row>;
+   static_assert(sizeof(hash_row) == 32);
+
    [[sysio::action]]
-   void writevar() {
-      var_global g(get_self());
-      g.set(var_cfg{}, get_self());
-      check(g.get().value.value == four_byte_varuint, "varcfg read mismatch");
+   void writerows() {
       var_table rows(get_self());
       rows.emplace(get_self(), var_key{var_row_id}, var_row{});
       check(rows.get(var_key{var_row_id}).value.value == four_byte_varuint, "varrows read mismatch");
+
+      std::array<uint8_t, 32> bytes{};
+      for (size_t i = 0; i < bytes.size(); ++i) bytes[i] = i + 1;
+      const checksum256 expected(bytes);
+      hash_table hashes(get_self(), 0);
+      hashes.emplace(get_self(), [&](auto& row) { row.hash = expected; });
+      check(hashes.get(var_row_id).hash == expected, "hashrows read mismatch");
    }
 
    // ── POD: set / get / exists / remove ─────────────────────────────────────

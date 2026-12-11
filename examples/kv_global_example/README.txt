@@ -4,4 +4,4 @@ Features shown:
 - set / get / exists / get_or_default
 - Asserting get with custom message
 - Modify-and-set pattern (read, modify, write back)
-- Trivially-copyable struct (zero-copy serialization)
+- Fixed-width struct with ABI-identical object bytes (direct-copy serialization)

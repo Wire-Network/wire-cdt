@@ -1193,27 +1193,22 @@ SYSIO_TEST_END
 // Group 3 -- Store conformance
 // ===========================================================================
 
-/// A truncated payload must fail through both the direct and cached global readers.
+/// Both readers reject oversized and truncated fixed-width rows.
 SYSIO_TEST_BEGIN(global_rejects_wrong_sized_row)
    begin_kv_case();
-   {
-      pod_global g{test_code};
+   pod_global g{test_code};
+   for (const auto size : {sizeof(pod_state) - 1, sizeof(pod_state) + 1}) {
       g.set(pod_state{1, 2}, payer_a);
+      mock_store().rows.begin()->second.resize(size);
+      CHECK_ASSERT("kv::global: stored value size does not match the fixed-serializable payload", ([&]() {
+         pod_state out;
+         (void)g.try_get(out);
+      }))
+      CHECK_ASSERT("kv::global: stored value size does not match the fixed-serializable payload", ([]() {
+         pod_cached c{test_code};
+         (void)c.exists();
+      }))
    }
-   // Shorten the stored row to an incomplete payload.
-   for (auto& row : mock_store().rows) row.second.resize(row.second.size() - 1);
-
-   CHECK_ASSERT("kv::global: stored value size does not match the fixed-serializable payload", ([]() {
-      pod_global g{test_code};
-      pod_state  out;
-      (void)g.try_get(out);
-   }))
-
-   // The cached wrapper loads through the same path, so it inherits the rejection.
-   CHECK_ASSERT("kv::global: stored value size does not match the fixed-serializable payload", ([]() {
-      pod_cached c{test_code};
-      (void)c.exists();
-   }))
 SYSIO_TEST_END
 
 static_assert(std::is_same_v<pod_cached::value_type, pod_state>,
