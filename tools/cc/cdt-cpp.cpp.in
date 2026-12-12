@@ -4,6 +4,7 @@
 #include <clang/Tooling/Tooling.h>
 
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <sstream>
@@ -232,6 +233,20 @@ int main(int argc, const char **argv) {
             auto basename = input.substr(input.rfind('/') + 1);
             std::string actions_file = codegen_output_dir + "/" + basename + ".actions.cpp";
             if (llvm::sys::fs::exists(actions_file)) {
+               // Clang lists this generated main file in the depfile alongside the
+               // real source and headers. Ninja compares inputs to the command's
+               // start time, so the wrapper must not look like a later source edit.
+               if (!opts.link && (MD_opt || MMD_opt)) {
+                  std::error_code ec;
+                  auto source_time = std::filesystem::last_write_time(input, ec);
+                  if (!ec)
+                     std::filesystem::last_write_time(actions_file, source_time, ec);
+                  if (ec) {
+                     std::cerr << "cdt-cpp: cannot set dependency timestamp for "
+                               << actions_file << ": " << ec.message() << "\n";
+                     return -1;
+                  }
+               }
                compile_input = actions_file;
             }
          }

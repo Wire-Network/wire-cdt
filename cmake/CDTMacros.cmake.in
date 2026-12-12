@@ -134,6 +134,33 @@ function(_cdt_track_ricardian_files TARGET PREFIX)
   set_property(SOURCE ${contract_sources} APPEND PROPERTY OBJECT_DEPENDS "${manifest}" ${contracts})
 endfunction()
 
+# Ninja needs an explicit edge for file consumers even on a clean build.
+# Delay registration until projects have had a chance to provide their own
+# ABI anywhere in the tree. GENERATED is directory-scoped on older CMake.
+# @param TARGET The contract target
+function(_cdt_add_abi_target TARGET)
+  if(TARGET "${TARGET}.abi" OR TARGET "${TARGET}.contract-abi")
+    return()
+  endif()
+  get_target_property(binary_dir ${TARGET} BINARY_DIR)
+  set(abi "${binary_dir}/${TARGET}.abi")
+  set(directories "${CMAKE_SOURCE_DIR}")
+  while(directories)
+    list(POP_FRONT directories directory)
+    get_source_file_property(generated "${abi}" DIRECTORY "${directory}" GENERATED)
+    if(generated)
+      return()
+    endif()
+    get_property(children DIRECTORY "${directory}" PROPERTY SUBDIRECTORIES)
+    list(APPEND directories ${children})
+  endwhile()
+
+  # This command-less rule forwards the file dependency to the one linker
+  # invocation. Ninja clean leaves project-supplied ABI files alone.
+  add_custom_command(OUTPUT "${abi}" DEPENDS ${TARGET})
+  add_custom_target(${TARGET}.contract-abi DEPENDS "${abi}")
+endfunction()
+
 # Adds a smart contract target
 # @param CONTRACT_NAME The name of the contract
 # @param TARGET The target name
@@ -157,6 +184,31 @@ macro(add_contract CONTRACT_NAME TARGET)
     target_compile_options(${TARGET} PUBLIC -abigen)
     target_compile_options(${TARGET} PUBLIC -abigen_output=${BINOUTPUT}/${TARGET}.abi)
     target_compile_options(${TARGET} PUBLIC -contract ${CONTRACT_NAME})
+
+    # cdt-ld emits the merged ABI at link time. Raw apply() contracts can
+    # legitimately have no ABI. Track the file when it exists: a dangling
+    # reference rebuilds the stamp and schedules exactly one relink. Depend on
+    # the stamp's pre-link timestamp, since the ABI is written during the link.
+    set(_cdt_abi_ref "${BINOUTPUT}/CMakeFiles/${TARGET}.abi-ref")
+    set(_cdt_abi_stamp "${BINOUTPUT}/CMakeFiles/${TARGET}.abi-stamp")
+    add_custom_command(OUTPUT "${_cdt_abi_stamp}" "${_cdt_abi_ref}"
+      COMMAND ${CMAKE_COMMAND} -E remove -f "${_cdt_abi_ref}"
+      COMMAND ${CMAKE_COMMAND} -E touch "${_cdt_abi_ref}" "${_cdt_abi_stamp}"
+      VERBATIM)
+    target_sources(${TARGET} PRIVATE "${_cdt_abi_stamp}")
+    set_property(TARGET ${TARGET} APPEND PROPERTY LINK_DEPENDS "${_cdt_abi_stamp}")
+    add_custom_command(TARGET ${TARGET} POST_BUILD
+      COMMAND sh -c [[if test -f "$1"; then ln -sf "$1" "$2"; fi]]
+        sh "${BINOUTPUT}/${TARGET}.abi" "${_cdt_abi_ref}"
+      VERBATIM)
+    unset(_cdt_abi_ref)
+    unset(_cdt_abi_stamp)
+
+    if(CMAKE_GENERATOR MATCHES "Ninja" AND CMAKE_VERSION VERSION_GREATER_EQUAL 3.19)
+      # Capture the target name now and check ownership at the end of the top directory.
+      cmake_language(EVAL CODE
+        "cmake_language(DEFER DIRECTORY \"\${CMAKE_SOURCE_DIR}\" CALL _cdt_add_abi_target [[${TARGET}]])")
+    endif()
 
     _cdt_track_ricardian_files(${TARGET} "${CMAKE_CURRENT_SOURCE_DIR}/${CONTRACT_NAME}")
     set_cdt_include_directories(${TARGET})
