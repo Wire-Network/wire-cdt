@@ -1719,7 +1719,9 @@ namespace sysio { namespace cdt {
                return true;
 
             std::vector<std::string> resource_dirs;
-            for (const auto& arg : sysio_plugin::tokenize(args[0])) {
+            auto options = sysio_plugin::tokenize(args.front());
+            options.insert(options.end(), args.begin() + 1, args.end());
+            for (const auto& arg : options) {
                if (sysio::cdt::starts_with(arg, "contract=")) {
                   abigen::get().set_contract_name(arg.substr(arg.find("=")+1));
                } else if (sysio::cdt::starts_with(arg, "output=")) {

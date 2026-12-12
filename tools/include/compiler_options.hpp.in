@@ -209,6 +209,11 @@ static cl::opt<std::string> abigen_output_opt(
     "abigen_output",
     cl::desc("ABIGEN output"),
     cl::cat(SysioCompilerToolCategory));
+/// Source directory tracked by add_contract, searched after explicit -R paths.
+static cl::opt<std::string> abigen_source_dir_opt(
+    "abigen_source_dir",
+    cl::desc("Fallback directory for Ricardian contracts and clauses"),
+    cl::cat(SysioCompilerToolCategory));
 // ignore for now
 static cl::opt<bool> g_opt(
     "g",
@@ -1006,6 +1011,9 @@ static Options CreateOptions(bool add_defaults=true) {
 
    for ( auto resource : resources ) {
       agresources.emplace_back(resource);
+   }
+   if (!abigen_source_dir_opt.empty()) {
+      agresources.emplace_back(abigen_source_dir_opt);
    }
    if (fnative_opt)
       ldopts.emplace_back("-fnative");
