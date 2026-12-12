@@ -330,15 +330,26 @@ SYSIO_TEST_BEGIN(native_bad_args_test)
       CHECK_EQUAL( format_print_fmt( at_cap + "f", "" ), "<print_fmt error: format string above 64 KiB>" )
    }
    {
-      // Output stops at 64 KiB. 1000 = varuint32 0xe8 0x07.
+      // Output stops at 64 KiB, the marker included. 1000 = varuint32 0xe8 0x07.
       const std::string chunk( 1000, 'w' );
       const std::string arg = tag( print_arg_tag::string ) + bytes( { 0xe8, 0x07 } ) + chunk;
       std::string args, format;
       for ( int i = 0; i < 70; ++i ) { args += arg; format += "{}"; }
       const std::string out = format_print_fmt( format, args );
       const std::string marker = "<print_fmt error: output above 64 KiB>";
-      CHECK_EQUAL( out.size(), 64u * 1024 + marker.size() )
+      CHECK_EQUAL( out.size(), 64u * 1024 )
       CHECK_EQUAL( out.substr( out.size() - marker.size() ), marker )
+   }
+   {
+      // A field that fails once the text has reached the limit: the text is cut to leave room for the marker.
+      const std::string half( 32 * 1024, 'w' ); // 32768 = varuint32 0x80 0x80 0x02
+      const std::string arg = tag( print_arg_tag::string ) + bytes( { 0x80, 0x80, 0x02 } ) + half;
+      CHECK_EQUAL( format_print_fmt( "{0}{0}", arg ).size(), 64u * 1024 )
+      const std::string out = format_print_fmt( "{0}{0}{1}", arg );
+      const std::size_t marker_at = out.find( "<print_fmt error: " );
+      CHECK_EQUAL( out.size(), 64u * 1024 )
+      CHECK_EQUAL( out.find_first_not_of( 'w' ), marker_at )
+      CHECK_EQUAL( out.back(), '>' )
    }
 SYSIO_TEST_END
 

@@ -31,7 +31,7 @@ namespace sysio { namespace cdt {
     *  precision (also dynamic), and the presentation types for integers (`d x X b B o c`), floating point
     *  (`e E f F g G`), strings (`s ?`), `bool` and `char`. Like the chain, a bad format or argument stops formatting
     *  and appends `<print_fmt error: REASON>`, within the chain's limits (a 64 KiB format string, 128 arguments,
-    *  32 KiB of `bytes` arguments in total, width and precision up to 1024, 64 KiB of output).
+    *  32 KiB of `bytes` arguments in total, width and precision up to 1024, 64 KiB of output with the marker).
     *
     *  Floating point defaults to the shortest decimal that reads back as the same value, with fmt's choice between
     *  fixed and exponent notation. An `f128` argument holds the native build's `long double` and is formatted as a

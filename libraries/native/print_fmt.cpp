@@ -894,6 +894,8 @@ namespace sysio { namespace cdt {
       print_formatter formatter( fmt, decoded );
       if ( formatter.run() )
          return std::move( formatter.out );
-      return formatter.out + std::string( error_prefix ) + formatter.reason + std::string( error_suffix );
+      // Like the chain, cut the text so that it and the marker together stay within the output limit.
+      const std::string marker = std::string( error_prefix ) + formatter.reason + std::string( error_suffix );
+      return formatter.out.substr( 0, max_output_size - marker.size() ) + marker;
    }
 }} // namespace sysio::cdt
