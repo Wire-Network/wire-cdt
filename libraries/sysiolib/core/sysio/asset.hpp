@@ -382,7 +382,7 @@ namespace sysio {
          check( end <= buffer + buffer_size, "insufficient space in buffer" ); // should never fail
 
          if( buffer < end )
-            printl( buffer, (end-buffer) );
+            sysio::print_fmt( "{}", std::string_view( buffer, end - buffer ) );
       }
 
       SYSLIB_SERIALIZE( asset, (amount)(symbol) )
@@ -426,11 +426,11 @@ namespace sysio {
       extended_asset( asset a, name c ):quantity(a),contract(c){}
 
       /**
-       * %Print the extended asset
+       * %Print the extended asset: the quantity, `@`, and the contract
        */
       void print()const {
          quantity.print();
-         ::sysio::print("@", contract);
+         sysio::print_fmt( "@{}", contract );
       }
 
       /// @cond OPERATORS
@@ -538,4 +538,30 @@ namespace sysio {
 
       SYSLIB_SERIALIZE( extended_asset, (quantity)(contract) )
    };
+
+   /// An `asset` is a `print_fmt` argument that prints as its string, such as `1.0000 SYS`.
+   template <>
+   struct print_arg_traits<asset> {
+      static std::string convert( const asset& value ) { return value.to_string(); }
+   };
+
+   /// An `extended_asset` is a `print_fmt` argument that prints as `quantity@contract`, such as
+   /// `1.0000 SYS@sysio.token`.
+   template <>
+   struct print_arg_traits<extended_asset> {
+      static std::string convert( const extended_asset& value ) {
+         std::string result = value.quantity.to_string();
+         result += '@';
+         result += value.contract.to_string();
+         return result;
+      }
+   };
 }
+
+/// fmt's compile-time check for a `sysio::asset`: printed as a string.
+template <>
+struct fmt::formatter<sysio::asset> : sysio::print_string_formatter {};
+
+/// fmt's compile-time check for a `sysio::extended_asset`: printed as a string.
+template <>
+struct fmt::formatter<sysio::extended_asset> : sysio::print_string_formatter {};

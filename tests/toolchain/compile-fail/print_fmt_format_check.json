@@ -1,0 +1,112 @@
+{
+  "tests": [
+    {
+      "compile_flags": [
+        "-DCASE=1"
+      ],
+      "expected": {
+        "exit-code": 255,
+        "stderr": "call to consteval function .* is not a constant expression"
+      }
+    },
+    {
+      "compile_flags": [
+        "-DCASE=2"
+      ],
+      "expected": {
+        "exit-code": 255,
+        "stderr": "call to consteval function .* is not a constant expression"
+      }
+    },
+    {
+      "compile_flags": [
+        "-DCASE=3"
+      ],
+      "expected": {
+        "exit-code": 255,
+        "stderr": "call to consteval function .* is not a constant expression"
+      }
+    },
+    {
+      "compile_flags": [
+        "-DCASE=4"
+      ],
+      "expected": {
+        "exit-code": 255,
+        "stderr": "call to consteval function .* is not a constant expression"
+      }
+    },
+    {
+      "compile_flags": [
+        "-DCASE=5"
+      ],
+      "expected": {
+        "exit-code": 255,
+        "stderr": "call to consteval function .* is not a constant expression"
+      }
+    },
+    {
+      "compile_flags": [
+        "-DCASE=6"
+      ],
+      "expected": {
+        "exit-code": 255,
+        "stderr": "call to consteval function .* is not a constant expression"
+      }
+    },
+    {
+      "compile_flags": [
+        "-DCASE=7"
+      ],
+      "expected": {
+        "exit-code": 255,
+        "stderr": "call to consteval function .* is not a constant expression"
+      }
+    },
+    {
+      "compile_flags": [
+        "-DCASE=8"
+      ],
+      "expected": {
+        "exit-code": 255,
+        "stderr": "sysio::print_fmt: every argument must be a print_fmt argument"
+      }
+    },
+    {
+      "compile_flags": [
+        "-DCASE=9"
+      ],
+      "expected": {
+        "exit-code": 255,
+        "stderr": "sysio::print_fmt: every argument must be a print_fmt argument"
+      }
+    },
+    {
+      "compile_flags": [
+        "-DCASE=10"
+      ],
+      "expected": {
+        "exit-code": 255,
+        "stderr": "sysio::print_fmt: every argument must be a print_fmt argument"
+      }
+    },
+    {
+      "compile_flags": [
+        "-DCASE=11"
+      ],
+      "expected": {
+        "exit-code": 255,
+        "stderr": "no matching function for call to 'print'"
+      }
+    },
+    {
+      "compile_flags": [
+        "-DCASE=12"
+      ],
+      "expected": {
+        "exit-code": 255,
+        "stderr": "sysio::print: the argument is not a print_fmt argument"
+      }
+    }
+  ]
+}

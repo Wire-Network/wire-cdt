@@ -1,0 +1,41 @@
+// A contract run as a native module. See run_module.cpp.
+#include "actions.hpp"
+
+#include <sysio/print.hpp>
+
+#include <cstdlib>
+#include <string>
+
+/// How many live objects an aborting action unwound through.
+extern "C" __attribute__((visibility("default"))) int unwound = 0;
+
+namespace {
+   /// Counts its destruction.
+   struct live_object {
+      ~live_object() { ++unwound; }
+   };
+
+   [[noreturn]] void abort_in_callee() {
+      live_object inner;
+      std::abort();
+   }
+}
+
+extern "C" __attribute__((visibility("default"))) void apply( uint64_t, uint64_t, uint64_t action ) {
+   switch ( static_cast<module_action>( action ) ) {
+      case module_action::print_long_double:
+         sysio::print_fmt( "{}", 1.5L );
+         break;
+      case module_action::call_abort: {
+         live_object object;
+         abort();
+      }
+      case module_action::call_std_abort: {
+         live_object outer;
+         abort_in_callee();
+      }
+      case module_action::print_text:
+         sysio::print( "still running" );
+         break;
+   }
+}

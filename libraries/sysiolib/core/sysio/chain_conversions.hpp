@@ -142,8 +142,8 @@ namespace sysio {
 
       std::array<char, 65> pub{};
       auto rc = sysio::k1_recover(
+         reinterpret_cast<const char*>(recover_digest.data()), recover_digest.size(),
          sig_data, sig_len,
-         reinterpret_cast<const char*>(recover_digest.data()), 32,
          pub.data(), pub.size()
       );
       check(rc == 0, "k1_recover failed");

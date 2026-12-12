@@ -1,4 +1,5 @@
 #pragma once
+#include <variant>
 #include <vector>
 #include "../../core/sysio/name.hpp"
 #include "../../core/sysio/crypto.hpp"
@@ -162,6 +163,53 @@ namespace sysio {
 
       CDT_REFLECT(producer_name, authority);
    };
+
+   /**
+    *  Threshold of the authority `to_producer_authority` builds from a `producer_key`: its one key satisfies it.
+    *
+    *  @ingroup producer_authority
+    */
+   inline constexpr uint32_t producer_key_authority_threshold = 1;
+
+   /**
+    *  Weight of the one key in the authority `to_producer_authority` builds from a `producer_key`.
+    *
+    *  @ingroup producer_authority
+    */
+   inline constexpr uint16_t producer_key_authority_weight = 1;
+
+   /**
+    *  Converts a legacy `producer_key` to the `producer_authority` the chain schedules: a
+    *  `block_signing_authority_v0` with threshold 1 and the one signing key at weight 1, the authority the chain
+    *  used to build from the legacy key format itself.
+    *
+    *  @ingroup producer_authority
+    *  @param key - the producer and its block signing key
+    *  @return the producer with a single-key authority
+    */
+   inline producer_authority to_producer_authority( const producer_key& key ) {
+      return producer_authority{
+         .producer_name = key.producer_name,
+         .authority     = block_signing_authority_v0{
+            .threshold = producer_key_authority_threshold,
+            .keys      = { key_weight{ .key = key.block_signing_key, .weight = producer_key_authority_weight } } } };
+   }
+
+   /**
+    *  Converts a legacy `producer_key` schedule to the `producer_authority` schedule `set_proposed_producers` takes,
+    *  keeping its order. Each entry converts as `to_producer_authority` does.
+    *
+    *  @ingroup producer_authority
+    *  @param keys - the producers and their block signing keys, in schedule order
+    *  @return the producers with single-key authorities, in the same order
+    */
+   inline std::vector<producer_authority> to_producer_authorities( const std::vector<producer_key>& keys ) {
+      std::vector<producer_authority> authorities;
+      authorities.reserve( keys.size() );
+      for ( const producer_key& key : keys )
+         authorities.push_back( to_producer_authority( key ) );
+      return authorities;
+   }
 
    /**
     *  Returns back the list of active producer names.

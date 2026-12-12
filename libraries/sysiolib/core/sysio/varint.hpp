@@ -4,6 +4,8 @@
  */
 #pragma once
 
+#include <cstdint>
+
 namespace sysio {
    /**
     * @defgroup varint Variable Length Integer Type
@@ -22,6 +24,17 @@ namespace sysio {
       inline constexpr uint8_t bits_per_byte = 7;
       /// Width of an `unsigned_int`. Decoding ends once a byte has supplied bits at or beyond this width.
       inline constexpr uint8_t unsigned_int_bits = 32;
+
+      /// Encoded size of a 32-bit `unsigned_int` value, in bytes. Usable in constant expressions, unlike
+      /// `pack_size`.
+      constexpr uint32_t unsigned_int_size( uint32_t value ) {
+         uint32_t size = 1;
+         while ( value > payload_mask ) {
+            value >>= bits_per_byte;
+            ++size;
+         }
+         return size;
+      }
    } // namespace detail::varint
    /// @endcond
 

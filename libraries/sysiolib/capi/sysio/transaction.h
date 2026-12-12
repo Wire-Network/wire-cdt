@@ -40,75 +40,31 @@ extern "C" {
 /**
  * Access a copy of the currently executing transaction.
  *
+ * A `size` of 0 copies nothing and queries the size; a `size` smaller than the packed transaction receives its
+ * first `size` bytes.
+ *
  * @brief Access a copy of the currently executing transaction.
- * @param buffer - a buffer to write the current transaction to
- * @param size - the size of the buffer, 0 to return required size
- * @return the size of the transaction written to the buffer, or number of bytes that can be copied if size==0 passed
+ * @param buffer - a buffer to write the current packed transaction to
+ * @param size - the size of the buffer, 0 to query the size
+ * @return the full size of the packed transaction, whatever `size` is
  */
 __attribute__((sysio_wasm_import))
-size_t read_transaction(char *buffer, size_t size);
-
-/**
- * Gets the size of the currently executing transaction.
- *
- * @brief Gets the size of the currently executing transaction.
- * @return size of the currently executing transaction
- */
-__attribute__((sysio_wasm_import))
-size_t transaction_size( void );
-
-/**
- * Gets the block number used for TAPOS on the currently executing transaction.
- *
- * @brief Gets the block number used for TAPOS on the currently executing transaction.
- * @return block number used for TAPOS on the currently executing transaction
- * Example:
- * @code
- * int tbn = tapos_block_num();
- * @endcode
- */
-__attribute__((sysio_wasm_import))
-int tapos_block_num( void );
-
-/**
- * Gets the block prefix used for TAPOS on the currently executing transaction.
- *
- * @brief Gets the block prefix used for TAPOS on the currently executing transaction.
- * @return block prefix used for TAPOS on the currently executing transaction
- * Example:
- * @code
- * int tbp = tapos_block_prefix();
- * @endcode
- */
-__attribute__((sysio_wasm_import))
-int tapos_block_prefix( void );
-
-/**
- * Gets the expiration of the currently executing transaction.
- *
- * @brief Gets the expiration of the currently executing transaction.
- * @return expiration of the currently executing transaction in seconds since Unix epoch
- * Example:
- * @code
- * uint32_t tm = expiration();
- * sysio_print(tm);
- * @endcode
- */
-__attribute__((sysio_wasm_import))
-uint32_t expiration( void );
+uint32_t read_transaction( char* buffer, uint32_t size );
 
 /**
  * Retrieves the indicated action from the active transaction.
  *
+ * A `size` of 0 copies nothing and queries the size; a `size` smaller than the packed action receives its
+ * first `size` bytes.
+ *
  * @brief Retrieves the indicated action from the active transaction.
- * @param type - 0 for context free action, 1 for action
  * @param index - the index of the requested action
- * @param buff - output packed buff of the action
- * @param size - amount of buff read, pass 0 to have size returned
- * @return the size of the action, -1 on failure
+ * @param buff - output buffer for the packed action
+ * @param size - the size of `buff`, 0 to query the size
+ * @return -1 if `index` is out of range, otherwise the full size of the packed action
  */
 __attribute__((sysio_wasm_import))
-int get_action( uint32_t type, uint32_t index, char* buff, size_t size );
+int32_t get_action( uint32_t index, char* buff, uint32_t size );
 
 #ifdef __cplusplus
 }

@@ -17,6 +17,7 @@
 
 #include <type_traits>
 #include <functional>
+#include <string_view>
 
 namespace sysio { namespace native {
    template <typename... Args, size_t... Is>
@@ -35,11 +36,14 @@ namespace sysio { namespace native {
        return std::tuple<std::decay_t<Args>...>{};
    }
 
+   /// What an intrinsic a test has not mocked fails with.
+   inline constexpr std::string_view unsupported_intrinsic_message = "unsupported intrinsic";
+
    template <typename R, typename Args, size_t... Is>
    auto create_function(std::index_sequence<Is...>) {
       return std::function<R(typename std::tuple_element<Is, Args>::type ...)>{
-         [](typename std::tuple_element<Is, Args>::type ...) {
-            sysio_assert(false, "unsupported intrinsic"); return (R)0;
+         [](typename std::tuple_element<Is, Args>::type ...) -> R {
+            sysio_assert_message(unsupported_intrinsic_message.data(), unsupported_intrinsic_message.size());
          }
       };
    }
@@ -48,9 +52,8 @@ namespace sysio { namespace native {
 intrinsic_macro(get_resource_limits) \
 intrinsic_macro(set_resource_limits) \
 intrinsic_macro(set_proposed_producers) \
-intrinsic_macro(set_proposed_producers_ex) \
-intrinsic_macro(get_blockchain_parameters_packed) \
-intrinsic_macro(set_blockchain_parameters_packed) \
+intrinsic_macro(get_parameters_packed) \
+intrinsic_macro(set_parameters_packed) \
 intrinsic_macro(is_privileged) \
 intrinsic_macro(set_privileged) \
 intrinsic_macro(is_feature_activated) \
@@ -70,7 +73,6 @@ intrinsic_macro(check_transaction_authorization) \
 intrinsic_macro(check_permission_authorization) \
 intrinsic_macro(get_permission_lower_bound) \
 intrinsic_macro(current_time) \
-intrinsic_macro(publication_time) \
 intrinsic_macro(read_action_data) \
 intrinsic_macro(action_data_size) \
 intrinsic_macro(current_receiver) \
@@ -79,22 +81,8 @@ intrinsic_macro(require_auth) \
 intrinsic_macro(require_auth2) \
 intrinsic_macro(has_auth) \
 intrinsic_macro(is_account) \
-intrinsic_macro(prints) \
-intrinsic_macro(prints_l) \
-intrinsic_macro(printi) \
-intrinsic_macro(printui) \
-intrinsic_macro(printi128) \
-intrinsic_macro(printui128) \
-intrinsic_macro(printsf) \
-intrinsic_macro(printdf) \
-intrinsic_macro(printqf) \
-intrinsic_macro(printn) \
-intrinsic_macro(printhex) \
+intrinsic_macro(print_fmt) \
 intrinsic_macro(read_transaction) \
-intrinsic_macro(transaction_size) \
-intrinsic_macro(expiration) \
-intrinsic_macro(tapos_block_prefix) \
-intrinsic_macro(tapos_block_num) \
 intrinsic_macro(get_action) \
 intrinsic_macro(send_inline) \
 intrinsic_macro(get_sender) \

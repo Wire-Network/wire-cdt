@@ -192,13 +192,13 @@ namespace sysio {
             int32_t bls_g2_add(const char* op1, uint32_t op1_len, const char* op2, uint32_t op2_len, char* res, uint32_t res_len);
 
             __attribute__((sysio_wasm_import))
-            int32_t bls_g1_weighted_sum(const char* points, uint32_t points_len, const char* scalars, uint32_t scalars_len, uint32_t n, char* res, uint32_t res_len);
+            int32_t bls_g1_weighted_sum(const char* points, uint32_t points_len, const char* scalars, uint32_t scalars_len, char* res, uint32_t res_len);
 
             __attribute__((sysio_wasm_import))
-            int32_t bls_g2_weighted_sum(const char* points, uint32_t points_len, const char* scalars, uint32_t scalars_len, uint32_t n, char* res, uint32_t res_len);
+            int32_t bls_g2_weighted_sum(const char* points, uint32_t points_len, const char* scalars, uint32_t scalars_len, char* res, uint32_t res_len);
 
             __attribute__((sysio_wasm_import))
-            int32_t bls_pairing(const char* g1_points, uint32_t g1_points_len, const char* g2_points, uint32_t g2_points_len, uint32_t n, char* res, uint32_t res_len);
+            int32_t bls_pairing(const char* g1_points, uint32_t g1_points_len, const char* g2_points, uint32_t g2_points_len, char* res, uint32_t res_len);
 
             __attribute__((sysio_wasm_import))
             int32_t bls_g1_map(const char* e, uint32_t e_len, char* res, uint32_t res_len);
@@ -207,7 +207,7 @@ namespace sysio {
             int32_t bls_g2_map(const char* e, uint32_t e_len, char* res, uint32_t res_len);
 
             __attribute__((sysio_wasm_import))
-            int32_t bls_fp_mod(const char* s, uint32_t s_len, char* res, uint32_t res_len);
+            void bls_fp_mod(const char* s, uint32_t s_len, char* res, uint32_t res_len);
 
             __attribute__((sysio_wasm_import))
             int32_t bls_fp_mul(const char* op1, uint32_t op1_len, const char* op2, uint32_t op2_len, char* res, uint32_t res_len);
@@ -241,35 +241,38 @@ namespace sysio {
         );
     }
 
+    /// G1 weighted sum of `num` points and scalars: `res = sum(g1_points[i] * scalars[i])`. Returns -1 for an
+    /// invalid point or for `num == 0` (which never reaches the host, where it would fail the action), else 0.
     inline int32_t bls_g1_weighted_sum(const bls_g1 g1_points[], const bls_scalar scalars[], uint32_t num, bls_g1& res) {
         if (num == 0)
            return return_code::failure;
         return internal_use_do_not_use::bls_g1_weighted_sum(
             g1_points[0].data(), num * g1_points[0].size(),
             scalars[0].data(), num * scalars[0].size(),
-            num,
             res.data(), res.size()
         );
     }
 
+    /// G2 weighted sum of `num` points and scalars: `res = sum(g2_points[i] * scalars[i])`. Returns -1 for an
+    /// invalid point or for `num == 0` (which never reaches the host, where it would fail the action), else 0.
     inline int32_t bls_g2_weighted_sum(const bls_g2 g2_points[], const bls_scalar scalars[], uint32_t num, bls_g2& res) {
         if (num == 0)
            return return_code::failure;
         return internal_use_do_not_use::bls_g2_weighted_sum(
             g2_points[0].data(), num * g2_points[0].size(),
             scalars[0].data(), num * scalars[0].size(),
-            num,
             res.data(), res.size()
         );
     }
 
+    /// Pairing of `num` G1/G2 pairs: `res = prod(e(g1_points[i], g2_points[i]))`. Returns -1 for an invalid point
+    /// or for `num == 0` (which never reaches the host, where it would fail the action), else 0.
     inline int32_t bls_pairing(const bls_g1 g1_points[], const bls_g2 g2_points[], const uint32_t num, bls_gt& res) {
         if (num == 0)
            return return_code::failure;
         return internal_use_do_not_use::bls_pairing(
             g1_points[0].data(), num * g1_points[0].size(),
             g2_points[0].data(), num * g2_points[0].size(),
-            num,
             res.data(), res.size()
         );
     }
@@ -288,8 +291,9 @@ namespace sysio {
         );
     }
 
-    inline int32_t bls_fp_mod(const bls_s& s, bls_fp& res) {
-        return internal_use_do_not_use::bls_fp_mod(
+    /// Reduces the 64-byte little-endian integer `s` modulo the field prime into `res`. Cannot fail on input.
+    inline void bls_fp_mod(const bls_s& s, bls_fp& res) {
+        internal_use_do_not_use::bls_fp_mod(
             s.data(), s.size(),
             res.data(), res.size()
         );

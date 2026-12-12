@@ -18,6 +18,7 @@ add_unit_test( basic_name_tests )
 add_unit_test( slug_name_tests )
 add_unit_test( rope_tests )
 add_unit_test( print_tests )
+add_unit_test( privileged_tests )
 add_unit_test( protobuf_wire_tests )
 add_unit_test( serialize_tests )
 add_unit_test( symbol_tests )
@@ -55,6 +56,26 @@ set_tests_properties(native_contract_types_tests PROPERTIES
    FIXTURES_REQUIRED native_contract_types
    LABELS toolchain_tests)
 
+add_test(NAME native_contract_module_setup
+   COMMAND ${CMAKE_COMMAND} -E rm -rf ${CMAKE_CURRENT_BINARY_DIR}/native_contract_module)
+set_tests_properties(native_contract_module_setup PROPERTIES
+   FIXTURES_SETUP native_contract_module
+   LABELS toolchain_tests)
+add_test(NAME native_contract_module_tests
+   COMMAND ${CMAKE_CTEST_COMMAND} --build-and-test
+      ${CMAKE_CURRENT_SOURCE_DIR}/native_contract_module
+      ${CMAKE_CURRENT_BINARY_DIR}/native_contract_module
+      --build-generator "${CMAKE_GENERATOR}"
+      --build-options
+         -Dcdt_DIR=${CMAKE_BINARY_DIR}/lib/cmake/cdt
+         -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}
+         -DCDT_CONTRACT_INCLUDE_PATH=${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/include
+      --test-command run_module ${CMAKE_CURRENT_BINARY_DIR}/native_contract_module/module_native.so
+)
+set_tests_properties(native_contract_module_tests PROPERTIES
+   FIXTURES_REQUIRED native_contract_module
+   LABELS toolchain_tests)
+
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/unit/version_tests.sh ${CMAKE_BINARY_DIR}/tests/unit/version_tests.sh COPYONLY)
 add_test(NAME version_tests COMMAND ${CMAKE_BINARY_DIR}/tests/unit/version_tests.sh "${VERSION_FULL}" WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 set_property(TEST version_tests PROPERTY LABELS unit_tests)
@@ -85,6 +106,12 @@ set_property(TEST abimerge_tests PROPERTY LABELS unit_tests)
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/unit/dispatch_order_tests.sh ${CMAKE_BINARY_DIR}/tests/unit/dispatch_order_tests.sh COPYONLY)
 add_test(NAME dispatch_order_tests COMMAND ${CMAKE_BINARY_DIR}/tests/unit/dispatch_order_tests.sh "${CMAKE_BINARY_DIR}/bin" WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 set_property(TEST dispatch_order_tests PROPERTY LABELS unit_tests)
+
+# Pre-launch host interface: no CDT-built contract imports a removed host function, and printing imports only
+# print_fmt.
+configure_file(${CMAKE_CURRENT_SOURCE_DIR}/unit/host_imports_tests.sh ${CMAKE_BINARY_DIR}/tests/unit/host_imports_tests.sh COPYONLY)
+add_test(NAME host_imports_tests COMMAND ${CMAKE_BINARY_DIR}/tests/unit/host_imports_tests.sh "${CMAKE_BINARY_DIR}" WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+set_property(TEST host_imports_tests PROPERTY LABELS unit_tests)
 
 # Staged-header hygiene — every header under <build>/include must still exist in
 # libraries/. Catches a stale copy left behind when a source header is deleted.

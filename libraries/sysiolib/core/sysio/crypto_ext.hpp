@@ -20,8 +20,8 @@ namespace sysio {
 
          /// Raw single-signature host import used by the C++ span wrappers below.
          __attribute__((sysio_wasm_import))
-         int32_t ed25519_verify(const char* sig, uint32_t sig_len, const char* pub, uint32_t pub_len,
-                               const char* msg, uint32_t msg_len);
+         int32_t ed25519_verify(const char* msg, uint32_t msg_len, const char* sig, uint32_t sig_len,
+                                const char* pub, uint32_t pub_len);
 
          struct __attribute__((aligned (16))) capi_checksum256_ext { uint8_t hash[32]; };
 
@@ -38,16 +38,16 @@ namespace sysio {
          int32_t mod_exp( const char* base, uint32_t base_len, const char* exp, uint32_t exp_len, const char* mod, uint32_t mod_len, char* result, uint32_t result_len);
 
          __attribute__((sysio_wasm_import))
-         int32_t blake2_f( uint32_t rounds, const char* state, uint32_t state_len, const char* msg, uint32_t msg_len, const char* t0_offset, uint32_t t0_len, const char* t1_offset, uint32_t t1_len, bool final, char* result, uint32_t result_len);
+         void blake2_f( uint32_t rounds, const char* state, uint32_t state_len, const char* msg, uint32_t msg_len, const char* t0_offset, uint32_t t0_len, const char* t1_offset, uint32_t t1_len, bool final, char* result, uint32_t result_len);
 
          __attribute__((sysio_wasm_import))
-         int32_t k1_recover( const char* sig, uint32_t sig_len, const char* dig, uint32_t dig_len, char* pub, uint32_t pub_len);
+         int32_t k1_recover( const char* dig, uint32_t dig_len, const char* sig, uint32_t sig_len, char* pub, uint32_t pub_len);
 
          __attribute__((sysio_wasm_import))
          void sha3( const char* data, uint32_t data_len, char* hash, uint32_t hash_len, bool keccak );
 
          __attribute__((sysio_wasm_import))
-         int32_t blake2b_256( const char* data, uint32_t data_len, char* hash, uint32_t hash_len );
+         void blake2b_256( const char* data, uint32_t data_len, char* hash, uint32_t hash_len );
 
       }
 
@@ -70,26 +70,27 @@ namespace sysio {
 
    /**
     * Verify one standard Ed25519 signature over unchanged bytes, without hex encoding or prehashing.
-    * @param signature Exactly 64 signature bytes, without an embedded public key.
-    * @param public_key Exactly 32 public-key bytes.
-    * @param message Message bytes; correctly signed empty messages and up to 65,536 bytes are supported.
-    * @return 0 on success, -1 for invalid lengths, signatures, or keys.
+    * @param message Message bytes; correctly signed empty messages are supported. A message above the chain's
+    *        `max_ed25519_message_size` (65,536 bytes) fails the action.
+    * @param signature Exactly 64 signature bytes, without an embedded public key; any other size fails the action.
+    * @param public_key Exactly 32 public-key bytes; any other size fails the action.
+    * @return 0 on success, -1 for an invalid signature or key.
     * @note Requires env.ed25519_verify on the chain.
     *       Deadline/resource exhaustion and invalid WASM memory still abort the transaction.
     *       Validator membership, uniqueness, quorum, and replay checks remain caller responsibilities.
     * @ingroup crypto
     */
-   inline int32_t ed25519_verify(std::span<const char> signature, std::span<const char> public_key,
-                                 std::span<const char> message) {
+   inline int32_t ed25519_verify(std::span<const char> message, std::span<const char> signature,
+                                 std::span<const char> public_key) {
       constexpr auto max_host_size = std::numeric_limits<uint32_t>::max();
       constexpr int32_t failure = -1;
       // Native spans may exceed the host ABI's 32-bit lengths; never silently truncate them.
       if (signature.size() > max_host_size || public_key.size() > max_host_size || message.size() > max_host_size)
          return failure;
       return internal_use_do_not_use::ed25519_verify(
+         message.data(), static_cast<uint32_t>(message.size()),
          signature.data(), static_cast<uint32_t>(signature.size()),
-         public_key.data(), static_cast<uint32_t>(public_key.size()),
-         message.data(), static_cast<uint32_t>(message.size()));
+         public_key.data(), static_cast<uint32_t>(public_key.size()));
    }
 
    /**
@@ -116,7 +117,7 @@ namespace sysio {
       if (entries.empty())
          return failure;
       for (const auto& entry : entries) {
-         if (ed25519_verify(entry.signature, entry.public_key, entry.message) != success)
+         if (ed25519_verify(entry.message, entry.signature, entry.public_key) != success)
             return failure;
       }
       return success;
@@ -283,8 +284,8 @@ namespace sysio {
     *  @param op2 - operand 2
     *  @param op2_len - size of operand 2
     *  @param result - result of the addition operation
-    *  @param result_len - size of result, which must be exactly 64, or the call returns -1
-    *  @return -1 if there is an error otherwise 0
+    *  @param result_len - size of result; operands and result must be exactly 64 bytes, or the action fails
+    *  @return -1 for an invalid point, otherwise 0
     */
    inline int32_t alt_bn128_add( const char* op1, uint32_t op1_len, const char* op2, uint32_t op2_len, char* result, uint32_t result_len ) {
       return internal_use_do_not_use::alt_bn128_add( op1, op1_len, op2, op2_len, result, result_len);
@@ -314,10 +315,10 @@ namespace sysio {
     *  @param g1 - G1 point
     *  @param g1_len - size of G1 point
     *  @param scalar - scalar factor
-    *  @param scalar_len - size of scalar
+    *  @param scalar_len - size of scalar; must be 32, or the action fails
     *  @param result - result of the scalar multiplication operation
-    *  @param result_len - size of result, which must be exactly 64, or the call returns -1
-    *  @return -1 if there is an error otherwise 0
+    *  @param result_len - size of result; the point and result must be exactly 64 bytes, or the action fails
+    *  @return -1 for an invalid point, otherwise 0
     */
    inline int32_t alt_bn128_mul( const char* g1, uint32_t g1_len, const char* scalar, uint32_t scalar_len, char* result, uint32_t result_len ) {
       return internal_use_do_not_use::alt_bn128_mul( g1, g1_len, scalar, scalar_len, result, result_len );
@@ -328,7 +329,7 @@ namespace sysio {
     *
     *  @ingroup crypto
     *  @param pairs - g1 and g2 pairs
-    *  @return -1 if there is an error, 1 if false and 0 if true and successful
+    *  @return 1 if the pairing check holds, 0 if it does not, -1 for an invalid point
     */
    template <typename G1_T, typename G2_T>
    inline int32_t alt_bn128_pair( const std::vector<std::pair<G1_T, G2_T>>& pairs ) {
@@ -347,8 +348,8 @@ namespace sysio {
     *
     *  @ingroup crypto
     *  @param pairs - g1 and g2 pairs
-    *  @param pairs_len - size of pairs
-    *  @return -1 if there is an error, 1 if false and 0 if true and successful
+    *  @param pairs_len - size of pairs; must be a multiple of 192, or the action fails
+    *  @return 1 if the pairing check holds, 0 if it does not, -1 for an invalid point
     */
    inline int32_t alt_bn128_pair( const char* pairs, uint32_t pairs_len ) {
       return internal_use_do_not_use::alt_bn128_pair( pairs, pairs_len );
@@ -363,7 +364,7 @@ namespace sysio {
     *  @param exp - exponent to raise to that power (EXP)
     *  @param mod - modulus (MOD)
     *  @param result - result of the modular exponentiation. Its size must equal mod's size, or the action fails.
-    *  @return -1 if there is an error otherwise 0
+    *  @return -1 for a zero-length modulus, otherwise 0
     */
 
    inline int32_t mod_exp( const bigint& base, const bigint& exp, const bigint& mod, bigint& result) {
@@ -384,8 +385,8 @@ namespace sysio {
     *  @param mod - modulus (MOD)
     *  @param mod_len - size of mod
     *  @param result - result of the modular exponentiation
-    *  @param result_len - size of result, which must equal mod_len, or the call returns -1
-    *  @return -1 if there is an error otherwise 0
+    *  @param result_len - size of result; must equal mod_len, or the action fails
+    *  @return -1 for a zero-length modulus, otherwise 0
     */
 
    inline int32_t mod_exp( const char* base, uint32_t base_len, const char* exp, uint32_t exp_len, const char* mod, uint32_t mod_len, char* result, uint32_t result_len ) {
@@ -406,11 +407,11 @@ namespace sysio {
     *  @param t1_offset - offset counters
     *  @param final - final block flag
     *  @param result - the result of the compression. Its size must be exactly 64, or the action fails.
-    *  @return -1 if there is an error otherwise 0
+    *  @pre `state`, `msg`, `t0_offset` and `t1_offset` are 64, 128, 8 and 8 bytes, or the action fails.
     */
-   inline int32_t blake2_f( uint32_t rounds, const std::vector<char>& state, const std::vector<char>& msg, const std::vector<char>& t0_offset, const std::vector<char>& t1_offset, bool final, std::vector<char>& result) {
+   inline void blake2_f( uint32_t rounds, const std::vector<char>& state, const std::vector<char>& msg, const std::vector<char>& t0_offset, const std::vector<char>& t1_offset, bool final, std::vector<char>& result) {
       sysio::check( result.size() == blake2f_result_size, "blake2_f result parameter's size must be == 64" );
-      return internal_use_do_not_use::blake2_f( rounds, state.data(), state.size(), msg.data(), msg.size(), t0_offset.data(), t0_offset.size(), t1_offset.data(), t1_offset.size(), final, result.data(), result.size());
+      internal_use_do_not_use::blake2_f( rounds, state.data(), state.size(), msg.data(), msg.size(), t0_offset.data(), t0_offset.size(), t1_offset.data(), t1_offset.size(), final, result.data(), result.size());
    }
 
    /**
@@ -420,21 +421,21 @@ namespace sysio {
     *  @ingroup crypto
     *  @param rounds - the number of rounds
     *  @param state - state vector
-    *  @param state_len - size of state vector
+    *  @param state_len - size of state vector; must be 64
     *  @param msg - message block vector
-    *  @param msg_len - size of message block vector
-    *  @param t0_offset - offset counters 
-    *  @param t0_len - size of t0_offset
-    *  @param t1_offset - offset counters 
-    *  @param t1_len - size of t1_offset
+    *  @param msg_len - size of message block vector; must be 128
+    *  @param t0_offset - offset counters
+    *  @param t0_len - size of t0_offset; must be 8
+    *  @param t1_offset - offset counters
+    *  @param t1_len - size of t1_offset; must be 8
     *  @param final - final block flag
     *  @param result - the result of the compression
-    *  @param result_len - size of result, which must be exactly 64, or the call returns -1
-    *  @return -1 if there is an error otherwise 0
+    *  @param result_len - size of result; must be 64
+    *  @note A size other than the ones above fails the action.
     */
-   inline int32_t blake2_f( uint32_t rounds, const char* state, uint32_t state_len, const char* msg, uint32_t msg_len,
+   inline void blake2_f( uint32_t rounds, const char* state, uint32_t state_len, const char* msg, uint32_t msg_len,
                      const char* t0_offset, uint32_t t0_len, const char* t1_offset, uint32_t t1_len, bool final, char* result, uint32_t result_len) {
-      return internal_use_do_not_use::blake2_f( rounds, state, state_len, msg, msg_len, t0_offset, t0_len, t1_offset, t1_len, final, result, result_len);
+      internal_use_do_not_use::blake2_f( rounds, state, state_len, msg, msg_len, t0_offset, t0_len, t1_offset, t1_len, final, result, result_len);
    }
 
    /**
@@ -505,17 +506,18 @@ namespace sysio {
     *  recover the same key as 27 to 30, and so does the high-`s` twin of a signature.
     *
     *  @ingroup crypto
-    *  @param sig - signature.
-    *  @param sig_len - size of signature
     *  @param dig - digest of the message that was signed.
-    *  @param dig_len - size of digest
+    *  @param dig_len - size of digest; must be 32
+    *  @param sig - signature.
+    *  @param sig_len - size of signature; must be 65
     *  @param pub - public key result
-    *  @param pub_len - size of public key result, which must be exactly 65, or the call returns -1
+    *  @param pub_len - size of public key result; must be 65
+    *  @note A size other than the ones above fails the action.
     *
-    *  @return -1 if there was an error 0 otherwise.
+    *  @return -1 if the key cannot be recovered, 0 otherwise.
    */
-   inline int32_t k1_recover( const char* sig, uint32_t sig_len, const char* dig, uint32_t dig_len, char* pub, uint32_t pub_len ) {
-      return internal_use_do_not_use::k1_recover( sig, sig_len, dig, dig_len, pub, pub_len );
+   inline int32_t k1_recover( const char* dig, uint32_t dig_len, const char* sig, uint32_t sig_len, char* pub, uint32_t pub_len ) {
+      return internal_use_do_not_use::k1_recover( dig, dig_len, sig, sig_len, pub, pub_len );
    }
 
    /**
@@ -524,12 +526,11 @@ namespace sysio {
     *  @ingroup crypto
     *  @param data - data to hash
     *  @param data_len - size of data
-    *  @param hash - output buffer (must be exactly 32 bytes)
-    *  @param hash_len - size of output buffer
-    *  @return -1 if there was an error, 0 otherwise.
+    *  @param hash - output buffer
+    *  @param hash_len - size of output buffer; must be 32, or the action fails
     */
-   inline int32_t blake2b_256( const char* data, uint32_t data_len, char* hash, uint32_t hash_len ) {
-      return internal_use_do_not_use::blake2b_256( data, data_len, hash, hash_len );
+   inline void blake2b_256( const char* data, uint32_t data_len, char* hash, uint32_t hash_len ) {
+      internal_use_do_not_use::blake2b_256( data, data_len, hash, hash_len );
    }
 
 }

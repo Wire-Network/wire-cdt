@@ -28,7 +28,7 @@ struct crypto_primitives_tester : tester {
 
 BOOST_AUTO_TEST_SUITE(crypto_primitives_tests)
 
-// The host refuses any flag but 0 or 1, so a non-zero bitwise result only passes because the CDT declares the flag bool.
+// sysio::check takes a bool predicate, so a non-zero bitwise result passes and only a zero one aborts.
 BOOST_FIXTURE_TEST_CASE( assert_flag_is_a_bool_tests, crypto_primitives_tester ) try {
    push_action("sysio"_n, "asserttest"_n, "test"_n, mvo()("flags", 12));
    BOOST_CHECK_EXCEPTION(push_action("sysio"_n, "asserttest"_n, "test"_n, mvo()("flags", 3)),
@@ -113,14 +113,14 @@ BOOST_FIXTURE_TEST_CASE( bn128_mul_tests, crypto_primitives_tester ) try {
       ("expected_x", "2d66cdeca5e1715896a5a924c50a149be87ddd2347b862150fbb0fd7d0b1833c")
       ("expected_y", "11c76319ebefc5379f7aa6d85d40169a612597637242a4bbb39e5cd3b844becd"));
 
-   // scalar size < 256 bits, will throw
-   BOOST_CHECK_THROW(push_action("sysio"_n, "multest"_n, "test"_n, mvo()
+   // scalar size < 256 bits: the host aborts
+   BOOST_CHECK_EXCEPTION(push_action("sysio"_n, "multest"_n, "test"_n, mvo()
       ("g1_x", "007c43fcd125b2b13e2521e395a81727710a46b34fe279adbf1b94c72f7f9136")
       ("g1_y", "0db2f980370fb8962751c6ff064f4516a6a93d563388518bb77ab9a6b30755be")
       ("scalar", "03")
       ("expected_x", "00")
       ("expected_y", "00")),
-      sysio_assert_message_exception);
+      wasm_execution_error, fc_exception_message_contains("alt_bn128_mul: scalar must be 32 bytes, got 1"));
 } FC_LOG_AND_RETHROW()
 
 BOOST_FIXTURE_TEST_CASE( bn128_pair_tests, crypto_primitives_tester ) try {
@@ -133,7 +133,7 @@ BOOST_FIXTURE_TEST_CASE( bn128_pair_tests, crypto_primitives_tester ) try {
       ("g1_b_y", "11d7511c78158de484232fc68daf8a45cf217d1c2fae693ff5871e8752d73b21")
       ("g2_b_x", "198e9393920d483a7260bfb731fb5d25f1aa493335a9e71297e485b7aef312c21800deef121f1e76426a00665e5c4479674322d4f75edadd46debd5cd992f6ed")
       ("g2_b_y", "090689d0585ff075ec9e99ad690c3395bc4b313370b38ef355acdadcd122975b12c85ea5db8c6deb4aab71808dcb408fe3d1e7690c43d37b4ce6cc0166fa7daa")
-      ("expected", 0));
+      ("expected", 1)); // the pairing check holds
 } FC_LOG_AND_RETHROW()
 
 // Test G1 and G2 constructed from serialized points
@@ -143,7 +143,7 @@ BOOST_FIXTURE_TEST_CASE( bn128_serialized_point_tests, crypto_primitives_tester 
       ("g2a", "2e89718ad33c8bed92e210e81d1853435399a271913a6520736a4729cf0d51eb01a9e2ffa2e92599b68e44de5bcf354fa2642bd4f26b259daa6f7ce3ed57aeb314a9a87b789a58af499b314e13c3d65bede56c07ea2d418d6874857b70763713178fb49a2d6cd347dc58973ff49613a20757d0fcc22079f9abd10c3baee24590")
       ("g1b", "1b9e027bd5cfc2cb5db82d4dc9677ac795ec500ecd47deee3b5da006d6d049b811d7511c78158de484232fc68daf8a45cf217d1c2fae693ff5871e8752d73b21")
       ("g2b", "198e9393920d483a7260bfb731fb5d25f1aa493335a9e71297e485b7aef312c21800deef121f1e76426a00665e5c4479674322d4f75edadd46debd5cd992f6ed090689d0585ff075ec9e99ad690c3395bc4b313370b38ef355acdadcd122975b12c85ea5db8c6deb4aab71808dcb408fe3d1e7690c43d37b4ce6cc0166fa7daa")
-      ("expected", 0));
+      ("expected", 1)); // the pairing check holds
 } FC_LOG_AND_RETHROW()
 
 BOOST_FIXTURE_TEST_CASE( modexp_tests, crypto_primitives_tester ) try {
@@ -202,7 +202,6 @@ BOOST_FIXTURE_TEST_CASE( blake2f_tests, crypto_primitives_tester ) try {
       ("t0_offset", "0300000000000000")
       ("t1_offset", "0000000000000000")
       ("final", true)
-      ("expected_rc", 0)
       ("expected_result", "08c9bcf367e6096a3ba7ca8485ae67bb2bf894fe72f36e3cf1361d5f3af54fa5d282e6ad7f520e511f6c3e2b8c68059b9442be0454267ce079217e1319cde05b"));
 } FC_LOG_AND_RETHROW()
 

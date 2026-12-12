@@ -5,6 +5,7 @@
 #pragma once
 
 #include <cstdint>
+#include <cstring>
 #include <string>
 #include <string_view>
 
@@ -12,15 +13,17 @@ namespace sysio {
 
    namespace internal_use_do_not_use {
       extern "C" {
-         __attribute__((sysio_wasm_import))
-         void sysio_assert( bool test, const char* msg );
+         /// Aborts the action with `msg`; never returns. The chain keeps the first 1024 bytes.
+         __attribute__((sysio_wasm_import, noreturn))
+         void sysio_assert_message( const char* msg, uint32_t msg_len );
 
-         __attribute__((sysio_wasm_import))
-         void sysio_assert_message( bool test, const char* msg, uint32_t msg_len );
-
-         __attribute__((sysio_wasm_import))
-         void sysio_assert_code( bool test, uint64_t code );
+         /// Aborts the action with an error code; never returns.
+         __attribute__((sysio_wasm_import, noreturn))
+         void sysio_assert_code( uint64_t code );
       }
+
+      /// The message libc's `abort()` fails the action with, in a contract and in the native tester.
+      inline constexpr std::string_view abort_message = "abort() called";
    }
 
 
@@ -35,7 +38,10 @@ namespace sysio {
    /**
     *  @defgroup system System
     *  @ingroup core
-    *  @brief Defines wrappers over sysio_assert
+    *  @brief Defines wrappers over sysio_assert_message and sysio_assert_code
+    *
+    *  The host functions abort unconditionally; `check` tests the predicate in the contract and makes the host call
+    *  only when it fails. The chain keeps the first 1024 bytes of a message.
     */
 
 
@@ -51,7 +57,7 @@ namespace sysio {
     */
    inline void check(bool pred, std::string_view msg) {
       if (!pred)
-         internal_use_do_not_use::sysio_assert_message(false, msg.data(), msg.size());
+         internal_use_do_not_use::sysio_assert_message(msg.data(), msg.size());
    }
 
    /**
@@ -88,6 +94,9 @@ namespace sysio {
     *  Assert if the predicate fails and use the supplied message.
     *
     *  @ingroup system
+    *  @param pred - the predicate; the action aborts when it is false
+    *  @param msg - a null-terminated message; its length is computed only when `pred` is false. A null `msg`
+    *  aborts with an empty message.
     *
     *  Example:
     *  @code
@@ -96,7 +105,7 @@ namespace sysio {
     */
    inline void check(bool pred, const char* msg) {
       if (!pred) {
-         internal_use_do_not_use::sysio_assert(false, msg);
+         internal_use_do_not_use::sysio_assert_message(msg, msg != nullptr ? std::strlen(msg) : 0);
       }
    }
 
@@ -112,7 +121,7 @@ namespace sysio {
     */
    inline void check(bool pred, const std::string& msg) {
       if (!pred) {
-         internal_use_do_not_use::sysio_assert_message(false, msg.data(), msg.size());
+         internal_use_do_not_use::sysio_assert_message(msg.data(), msg.size());
       }
    }
 
@@ -128,7 +137,7 @@ namespace sysio {
     */
    inline void check(bool pred, std::string&& msg) {
       if (!pred) {
-         internal_use_do_not_use::sysio_assert_message(false, msg.data(), msg.size());
+         internal_use_do_not_use::sysio_assert_message(msg.data(), msg.size());
       }
    }
 
@@ -146,7 +155,7 @@ namespace sysio {
     */
    inline void check(bool pred, const char* msg, size_t n) {
       if (!pred) {
-         internal_use_do_not_use::sysio_assert_message(false, msg, n);
+         internal_use_do_not_use::sysio_assert_message(msg, n);
       }
    }
 
@@ -163,7 +172,7 @@ namespace sysio {
     */
    inline void check(bool pred, const std::string& msg, size_t n) {
       if (!pred) {
-         internal_use_do_not_use::sysio_assert_message(false, msg.data(), n);
+         internal_use_do_not_use::sysio_assert_message(msg.data(), n);
       }
    }
 
@@ -179,7 +188,7 @@ namespace sysio {
     */
    inline void check(bool pred, uint64_t code) {
       if (!pred) {
-         internal_use_do_not_use::sysio_assert_code(false, code);
+         internal_use_do_not_use::sysio_assert_code(code);
       }
    }
 } // namespace sysio

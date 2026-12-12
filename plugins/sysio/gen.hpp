@@ -968,8 +968,6 @@ struct generation_utils {
          "set_wasm_parameters_packed",
          "set_resource_limit",
          "set_proposed_producers",
-         "set_proposed_producers_ex",
-         "set_blockchain_parameters_packed",
          "set_parameters_packed",
          "set_privileged",
          "kv_set",

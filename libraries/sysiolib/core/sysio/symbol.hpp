@@ -163,14 +163,12 @@ namespace sysio {
 
       /**
        * Prints a symbol_code
-       *
-       * @param sym_code symbol code to be printed
        */
       inline void print()const {
          char buffer[7];
          auto end = write_as_string( buffer, buffer + sizeof(buffer) );
          if( buffer < end )
-           printl( buffer, (end-buffer) );
+            sysio::print_fmt( "{}", std::string_view( buffer, end - buffer ) );
       }
 
       /**
@@ -304,16 +302,18 @@ namespace sysio {
       constexpr explicit operator bool()const { return value != 0; }
 
       /**
-       * %Print the symbol
+       * %Print the symbol: `precision,CODE`, or `CODE` alone
+       *
+       * @param show_precision - whether to print the precision and the comma before the code
        */
       void print( bool show_precision = true )const {
-         if( show_precision ){
-            ::sysio::print( static_cast<uint64_t>(precision()), "," );
-         }
          char buffer[7];
          auto end = code().write_as_string( buffer, buffer + sizeof(buffer) );
-         if( buffer < end )
-            printl( buffer, (end-buffer) );
+         const std::string_view code_string( buffer, end - buffer );
+         if( show_precision )
+            sysio::print_fmt( "{},{}", precision(), code_string );
+         else
+            sysio::print_fmt( "{}", code_string );
       }
 
       /**
@@ -424,13 +424,14 @@ namespace sysio {
       constexpr name  get_contract() const { return contract; }
 
       /**
-       * %Print the extended symbol
+       * %Print the extended symbol: the symbol, `@`, and the contract
        *
        * @brief %Print the extended symbol
+       * @param show_precision - whether to print the symbol's precision
        */
       void print( bool show_precision = true )const {
          sym.print( show_precision );
-         ::sysio::print("@", contract);
+         sysio::print_fmt( "@{}", contract );
       }
 
       /**
@@ -466,4 +467,44 @@ namespace sysio {
 
       SYSLIB_SERIALIZE( extended_symbol, (sym)(contract) )
    };
+
+   /// A `symbol_code` is a `print_fmt` argument that prints as its string, such as `SYS`.
+   template <>
+   struct print_arg_traits<symbol_code> {
+      static std::string convert( symbol_code value ) { return value.to_string(); }
+   };
+
+   /// A `symbol` is a `print_fmt` argument that prints as `precision,CODE`, such as `4,SYS`.
+   template <>
+   struct print_arg_traits<symbol> {
+      static std::string convert( symbol value ) {
+         std::string result = std::to_string( value.precision() );
+         result += ',';
+         result += value.code().to_string();
+         return result;
+      }
+   };
+
+   /// An `extended_symbol` is a `print_fmt` argument that prints as `precision,CODE@contract`.
+   template <>
+   struct print_arg_traits<extended_symbol> {
+      static std::string convert( const extended_symbol& value ) {
+         std::string result = print_arg_traits<symbol>::convert( value.get_symbol() );
+         result += '@';
+         result += value.get_contract().to_string();
+         return result;
+      }
+   };
 }
+
+/// fmt's compile-time check for a `sysio::symbol_code`: printed as a string.
+template <>
+struct fmt::formatter<sysio::symbol_code> : sysio::print_string_formatter {};
+
+/// fmt's compile-time check for a `sysio::symbol`: printed as a string.
+template <>
+struct fmt::formatter<sysio::symbol> : sysio::print_string_formatter {};
+
+/// fmt's compile-time check for a `sysio::extended_symbol`: printed as a string.
+template <>
+struct fmt::formatter<sysio::extended_symbol> : sysio::print_string_formatter {};

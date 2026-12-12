@@ -9,6 +9,7 @@
 #include <sysio/datastream.hpp>
 #include <sysio/producer_schedule.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstring>
 #include <memory>
@@ -419,15 +420,22 @@ SYSIO_TEST_BEGIN(try_recover_key_test)
    const public_key expected( std::in_place_index<0>, raw );
    const std::vector<char> packed = sysio::pack( expected );
 
-   const sysio::checksum256 digest;                                 // host stubbed; contents irrelevant
+   std::array<uint8_t, 32> digest_bytes{};
+   for ( size_t i = 0; i < digest_bytes.size(); ++i ) digest_bytes[i] = static_cast<uint8_t>(0xa0 + i);
+   const sysio::checksum256 digest( digest_bytes );
    const signature sig( std::in_place_index<0>, std::array<char, 65>{} );
+   const std::vector<char> packed_sig = sysio::pack( sig );
 
-   // --- success: host returns the packed key and its size ---
+   // --- success: host returns the packed key's full size and copies what fits (the KV buffer rule) ---
    intrinsics::set_intrinsic<intrinsics::recover_key>(
-      [&]( const capi_checksum256*, const char*, size_t, char* pub, size_t publen ) -> int {
-         if ( pub != nullptr && publen >= packed.size() )
-            std::memcpy( pub, packed.data(), packed.size() );
-         return static_cast<int>( packed.size() );
+      [&]( const char* dig, uint32_t dig_len, const char* sig_data, uint32_t sig_len, char* pub,
+           uint32_t publen ) -> int32_t {
+         CHECK_EQUAL( dig_len, digest_bytes.size() )
+         CHECK_EQUAL( std::memcmp( dig, digest_bytes.data(), digest_bytes.size() ), 0 )
+         CHECK_EQUAL( sig_len, packed_sig.size() )
+         CHECK_EQUAL( std::memcmp( sig_data, packed_sig.data(), packed_sig.size() ), 0 )
+         std::memcpy( pub, packed.data(), std::min<size_t>( publen, packed.size() ) );
+         return static_cast<int32_t>( packed.size() );
       } );
    {
       auto recovered = sysio::try_recover_key( digest, sig );
@@ -441,7 +449,7 @@ SYSIO_TEST_BEGIN(try_recover_key_test)
 
    // --- failure: host signals a contract-observable failure (rc < 0) ---
    intrinsics::set_intrinsic<intrinsics::recover_key>(
-      []( const capi_checksum256*, const char*, size_t, char*, size_t ) -> int {
+      []( const char*, uint32_t, const char*, uint32_t, char*, uint32_t ) -> int32_t {
          return -1;
       } );
    {
@@ -450,6 +458,56 @@ SYSIO_TEST_BEGIN(try_recover_key_test)
       CHECK_ASSERT( "unable to recover public key from signature",
          ([&](){ sysio::recover_key( digest, sig ); }) )
    }
+SYSIO_TEST_END
+
+// The hash wrappers pass each digest as a (pointer, length) pair of the algorithm's exact size, and return or
+// compare its bytes in order.
+SYSIO_TEST_BEGIN(hash_wrappers_test)
+   const char data[] = "abc";
+   /// A stub hash: byte i of the digest is `seed + i`, after checking the data and the digest size.
+   auto stub_hash = [&]( uint32_t expected_size, uint8_t seed ) {
+      return [&data, expected_size, seed]( const char* d, uint32_t length, char* hash, uint32_t hash_len ) {
+         CHECK_EQUAL( d == data, true )
+         CHECK_EQUAL( length, 3u )
+         CHECK_EQUAL( hash_len, expected_size )
+         for ( uint32_t i = 0; i < hash_len; ++i ) hash[i] = static_cast<char>( seed + i );
+      };
+   };
+   /// The digest `stub_hash` writes, as a checksum.
+   auto expected_digest = []<size_t Size>( std::integral_constant<size_t, Size>, uint8_t seed ) {
+      std::array<uint8_t, Size> bytes{};
+      for ( size_t i = 0; i < Size; ++i ) bytes[i] = static_cast<uint8_t>( seed + i );
+      return sysio::fixed_bytes<Size>( bytes );
+   };
+   intrinsics::set_intrinsic<intrinsics::sha256>( stub_hash( 32, 1 ) );
+   intrinsics::set_intrinsic<intrinsics::sha1>( stub_hash( 20, 2 ) );
+   intrinsics::set_intrinsic<intrinsics::sha512>( stub_hash( 64, 3 ) );
+   intrinsics::set_intrinsic<intrinsics::ripemd160>( stub_hash( 20, 4 ) );
+   CHECK_EQUAL( sysio::sha256( data, 3 ) == expected_digest( std::integral_constant<size_t, 32>{}, 1 ), true )
+   CHECK_EQUAL( sysio::sha1( data, 3 ) == expected_digest( std::integral_constant<size_t, 20>{}, 2 ), true )
+   CHECK_EQUAL( sysio::sha512( data, 3 ) == expected_digest( std::integral_constant<size_t, 64>{}, 3 ), true )
+   CHECK_EQUAL( sysio::ripemd160( data, 3 ) == expected_digest( std::integral_constant<size_t, 20>{}, 4 ), true )
+
+   /// A stub assert-hash: checks the digest it is given is `seed + i` per byte, of the expected size.
+   uint32_t asserts = 0;
+   auto stub_assert = [&]( uint32_t expected_size, uint8_t seed ) {
+      return [&data, &asserts, expected_size, seed]( const char* d, uint32_t length, const char* hash, uint32_t hash_len ) {
+         CHECK_EQUAL( d == data, true )
+         CHECK_EQUAL( length, 3u )
+         CHECK_EQUAL( hash_len, expected_size )
+         for ( uint32_t i = 0; i < hash_len; ++i ) CHECK_EQUAL( hash[i], static_cast<char>( seed + i ) )
+         ++asserts;
+      };
+   };
+   intrinsics::set_intrinsic<intrinsics::assert_sha256>( stub_assert( 32, 5 ) );
+   intrinsics::set_intrinsic<intrinsics::assert_sha1>( stub_assert( 20, 6 ) );
+   intrinsics::set_intrinsic<intrinsics::assert_sha512>( stub_assert( 64, 7 ) );
+   intrinsics::set_intrinsic<intrinsics::assert_ripemd160>( stub_assert( 20, 8 ) );
+   sysio::assert_sha256( data, 3, expected_digest( std::integral_constant<size_t, 32>{}, 5 ) );
+   sysio::assert_sha1( data, 3, expected_digest( std::integral_constant<size_t, 20>{}, 6 ) );
+   sysio::assert_sha512( data, 3, expected_digest( std::integral_constant<size_t, 64>{}, 7 ) );
+   sysio::assert_ripemd160( data, 3, expected_digest( std::integral_constant<size_t, 20>{}, 8 ) );
+   CHECK_EQUAL( asserts, 4u )
 SYSIO_TEST_END
 
 /// Pin six-argument forwarding, borrowed-buffer identity, early exit, and abort propagation.
@@ -471,9 +529,10 @@ SYSIO_TEST_BEGIN(ed25519_verify_test)
    const auto previous = intrinsics::get_intrinsic<intrinsics::ed25519_verify>();
    uint32_t calls = 0;
    uint32_t fail_at = 0;
+   // The host order is message, signature, key.
    intrinsics::set_intrinsic<intrinsics::ed25519_verify>(
-      [&](const char* sig, uint32_t sig_len, const char* pub, uint32_t pub_len,
-          const char* msg, uint32_t msg_len) -> int32_t {
+      [&](const char* msg, uint32_t msg_len, const char* sig, uint32_t sig_len,
+          const char* pub, uint32_t pub_len) -> int32_t {
          CHECK_EQUAL(sig == signature.data(), true)
          CHECK_EQUAL(sig_len, signature.size())
          CHECK_EQUAL(pub == key.data(), true)
@@ -483,13 +542,13 @@ SYSIO_TEST_BEGIN(ed25519_verify_test)
          ++calls;
          return calls == fail_at ? failure : success;
       });
-   CHECK_EQUAL(ed25519_verify(signature, key, binary), success)
+   CHECK_EQUAL(ed25519_verify(binary, signature, key), success)
    fail_at = calls + 1;
-   CHECK_EQUAL(sysio::ed25519_verify(signature, key, binary), failure)
+   CHECK_EQUAL(sysio::ed25519_verify(binary, signature, key), failure)
    CHECK_EQUAL(calls, 2u)
-   CHECK_EQUAL(ed25519_verify(signature.data(), signature_size, key.data(), key_size, binary, sizeof(binary)), success)
+   CHECK_EQUAL(ed25519_verify(binary, sizeof(binary), signature.data(), signature_size, key.data(), key_size), success)
    fail_at = calls + 1;
-   CHECK_EQUAL(ed25519_verify(signature.data(), signature_size, key.data(), key_size, binary, sizeof(binary)), failure)
+   CHECK_EQUAL(ed25519_verify(binary, sizeof(binary), signature.data(), signature_size, key.data(), key_size), failure)
    CHECK_EQUAL(calls, 4u)
    calls = 0;
    CHECK_EQUAL(sysio::ed25519_verify_batch({}), failure)
@@ -532,6 +591,7 @@ int main(int argc, char* argv[]) {
    SYSIO_TEST(bls_decode_into_copy_test)
    SYSIO_TEST(bls_plain_pointer_pack_test)
    SYSIO_TEST(try_recover_key_test)
+   SYSIO_TEST(hash_wrappers_test)
    SYSIO_TEST(ed25519_verify_test)
    return has_failed();
 }

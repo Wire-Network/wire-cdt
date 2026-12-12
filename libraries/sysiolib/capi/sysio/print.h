@@ -12,171 +12,49 @@ extern "C" {
 /**
  *  @defgroup console_c Console C API
  *  @ingroup c_api
- *  @brief Defnes %C API to log/print text messages
+ *  @brief Defines %C API to log/print text messages
  *  @{
  */
 
 /**
- *  Prints string
+ *  Formats the packed arguments with a `std::format` format string and prints the result to the console.
  *
- *  @param cstr - a null terminated string
+ *  `args` is a sequence of packed arguments. Each is a one-byte type tag followed by its value:
  *
- *  Example:
+ *  | Tag | Value |
+ *  |---|---|
+ *  | 0 `i64` | 8 bytes, little-endian two's complement |
+ *  | 1 `u64` | 8 bytes, little-endian |
+ *  | 2 `i128` | 16 bytes, little-endian two's complement |
+ *  | 3 `u128` | 16 bytes, little-endian |
+ *  | 4 `f32` | 4 bytes, IEEE-754 bits, little-endian |
+ *  | 5 `f64` | 8 bytes, IEEE-754 bits, little-endian |
+ *  | 6 `f128` | 16 bytes, IEEE-754 binary128 bits (wasm `long double`), little-endian |
+ *  | 7 `boolean` | 1 byte, 0 or 1 |
+ *  | 8 `character` | 1 byte |
+ *  | 9 `string` | varuint32 length, then the bytes |
+ *  | 10 `name` | 8 bytes, little-endian account-name value |
+ *  | 11 `bytes` | varuint32 length, then the bytes; printed as lowercase hex |
  *
- *  @code
- *  prints("Hello World!"); // Output: Hello World!
- *  @endcode
+ *  `{{` and `}}` in `fmt` print a single brace. To print text verbatim, pass `fmt = "{}"` and the text as one
+ *  `string` argument. The host ignores the `L` (locale) flag, so output never depends on a node's locale.
+ *
+ *  The content never fails the action. A malformed format string, a format spec that does not fit its argument,
+ *  truncated, trailing or unknown arguments, a format string above 64 KiB, more than 128 arguments, `bytes`
+ *  arguments above 32 KiB in total, a width or precision above 1024, or output past 64 KiB print what was formatted
+ *  so far followed by a
+ *  `<print_fmt error: REASON>` marker. With console output off the host skips the formatting entirely.
+ *
+ *  C++ contracts should use `sysio::print_fmt` (`<sysio/print.hpp>`), which checks the format string against its
+ *  arguments at compile time and packs them.
+ *
+ *  @param fmt - the format string
+ *  @param fmt_len - size of `fmt`, in bytes
+ *  @param args - the packed arguments
+ *  @param args_len - size of `args`, in bytes
  */
 __attribute__((sysio_wasm_import))
-void prints( const char* cstr );
-
-/**
- *  Prints string up to given length
- *
- *  @param cstr - pointer to string
- *  @param len - len of string to be printed
- *
- *  Example:
-*
- *  @code
- *  prints_l("Hello World!", 5); // Output: Hello
- *  @endcode
- */
-__attribute__((sysio_wasm_import))
-void prints_l( const char* cstr, uint32_t len);
-
-/**
- * Prints value as a 64 bit signed integer
- *
- * @brief Prints value as a 64 bit signed integer
- * @param value of 64 bit signed integer to be printed
- *
- *  Example:
- *
- *  @code
- *  printi(-1e+18); // Output: -1000000000000000000
- *  @endcode
- */
-__attribute__((sysio_wasm_import))
-void printi( int64_t value );
-
-/**
- * Prints value as a 64 bit unsigned integer
- *
- * @param value of 64 bit unsigned integer to be printed
- *
- *  Example:
- *
- *  @code
- *  printui(1e+18); // Output: 1000000000000000000
- *  @endcode
- */
-__attribute__((sysio_wasm_import))
-void printui( uint64_t value );
-
-/**
- * Prints value as a 128 bit signed integer
- *
- * @param value is a pointer to the 128 bit signed integer to be printed
- *
- *  Example:
- *
- *  @code
- *  int128_t large_int(-87654323456);
- *  printi128(&large_int); // Output: -87654323456
- *  @endcode
- */
-__attribute__((sysio_wasm_import))
-void printi128( const int128_t* value );
-
-/**
- * Prints value as a 128 bit unsigned integer
- *
- * @param value is a pointer to the 128 bit unsigned integer to be printed
- *
- *  Example:
- *
- *  @code
- *  uint128_t large_int(87654323456);
- *  printui128(&large_int); // Output: 87654323456
- *  @endcode
- */
-__attribute__((sysio_wasm_import))
-void printui128( const uint128_t* value );
-
-/**
- * Prints value as single-precision floating point number
- *
- * @param value of float to be printed
- *
- *  Example:
- *
- *  @code
- *  float value = 5.0 / 10.0;
- *  printsf(value); // Output: 0.5
- *  @endcode
- */
-__attribute__((sysio_wasm_import))
-void printsf(float value);
-
-/**
- * Prints value as double-precision floating point number
- *
- * @param value of double to be printed
- *
- *  Example:
- *
- *  @code
- *  double value = 5.0 / 10.0;
- *  printdf(value); // Output: 0.5
- *  @endcode
- */
-__attribute__((sysio_wasm_import))
-void printdf(double value);
-
-/**
- * Prints value as quadruple-precision floating point number
- *
- * @param value is a pointer to the long double to be printed
- *
- *  Example:
- *
- *  @code
- *  long double value = 5.0 / 10.0;
- *  printqf(value); // Output: 0.5
- *  @endcode
- */
-__attribute__((sysio_wasm_import))
-void printqf(const long double* value);
-
-/**
- * Prints a 64 bit names as base32 encoded string
- *
- * @param name - 64 bit name to be printed
- *
- * Example:
- * @code
- * printn("abcde"_n); // Output: abcde
- * @endcode
- */
-__attribute__((sysio_wasm_import))
-void printn( uint64_t name );
-
- /**
- * Prints hexidecimal data of length datalen
- *
- * @brief Prints hexidecimal data of length datalen
- * @param data to be printed
- * @param datalen length of the data to be printed
- *
- * Example
- * @code
- * unsigned char rawData[9] = {0x49 0x20 0x6C 0x6F 0x76 0x65 0x20 0x62 0x6D};
- * printhex(&rawData, 9);
- * @endcode
- */
-__attribute__((sysio_wasm_import))
-void printhex( const void* data, uint32_t datalen );
+void print_fmt( const char* fmt, uint32_t fmt_len, const char* args, uint32_t args_len );
 
 #ifdef __cplusplus
 }

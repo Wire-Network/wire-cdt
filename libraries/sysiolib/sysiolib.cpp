@@ -1,23 +1,105 @@
 #include "core/sysio/datastream.hpp"
 #include "core/sysio/powers.hpp"
+#include "core/sysio/print.hpp"
 #include "contracts/sysio/system.hpp"
 #include "contracts/sysio/privileged.hpp"
 
 #include <algorithm>
+#include <string_view>
+#include <type_traits>
 
 extern "C" volatile uint64_t sysio_contract_name = 0;
 extern "C" void sysio_set_contract_name(uint64_t n) { sysio_contract_name = n; } // LLVM creates the call to this at the beginning of apply
+
+namespace {
+   /// Calls `f(id, member)` for every chain configuration parameter, in id order. One table for both directions of
+   /// set_blockchain_parameters / get_blockchain_parameters.
+   template <typename Params, typename F>
+   constexpr void for_each_blockchain_parameter( Params& p, F&& f ) {
+      using id = sysio::blockchain_parameter_id;
+      f( id::max_block_net_usage,          p.max_block_net_usage );
+      f( id::target_block_net_usage_pct,   p.target_block_net_usage_pct );
+      f( id::max_transaction_net_usage,    p.max_transaction_net_usage );
+      f( id::net_usage_leeway,             p.net_usage_leeway );
+      f( id::max_block_cpu_usage,          p.max_block_cpu_usage );
+      f( id::target_block_cpu_usage_pct,   p.target_block_cpu_usage_pct );
+      f( id::max_transaction_cpu_usage,    p.max_transaction_cpu_usage );
+      f( id::min_transaction_cpu_usage,    p.min_transaction_cpu_usage );
+      f( id::max_transaction_lifetime,     p.max_transaction_lifetime );
+      f( id::max_inline_action_size,       p.max_inline_action_size );
+      f( id::max_inline_action_depth,      p.max_inline_action_depth );
+      f( id::max_authority_depth,          p.max_authority_depth );
+      f( id::max_action_return_value_size, p.max_action_return_value_size );
+      f( id::max_kv_key_size,              p.max_kv_key_size );
+      f( id::max_kv_value_size,            p.max_kv_value_size );
+      f( id::max_kv_secondary_key_size,    p.max_kv_secondary_key_size );
+      f( id::notify_cpu_stipend,           p.notify_cpu_stipend );
+   }
+
+   /// The wire value of a parameter id. `magic_enum` is not on the CDT libraries' include path.
+   constexpr uint32_t to_wire_id( sysio::blockchain_parameter_id id ) {
+      return static_cast<std::underlying_type_t<sysio::blockchain_parameter_id>>( id );
+   }
+
+   /// Number of chain configuration parameters.
+   constexpr uint32_t blockchain_parameter_count() {
+      uint32_t count = 0;
+      const sysio::blockchain_parameters params{};
+      for_each_blockchain_parameter( params, [&]( sysio::blockchain_parameter_id, const auto& ) { ++count; } );
+      return count;
+   }
+
+   /// Packed size of every parameter's id and value, after the count: what get_parameters_packed returns for all
+   /// of them and set_parameters_packed takes.
+   constexpr size_t packed_blockchain_parameters_size() {
+      size_t size = sysio::detail::varint::unsigned_int_size( blockchain_parameter_count() );
+      const sysio::blockchain_parameters params{};
+      for_each_blockchain_parameter( params, [&]( sysio::blockchain_parameter_id id, const auto& value ) {
+         size += sysio::detail::varint::unsigned_int_size( to_wire_id( id ) ) + sizeof( value );
+      } );
+      return size;
+   }
+
+   /// Packed size of every parameter's id, after the count: the get_parameters_packed request for all of them.
+   constexpr size_t packed_blockchain_parameter_ids_size() {
+      size_t size = sysio::detail::varint::unsigned_int_size( blockchain_parameter_count() );
+      const sysio::blockchain_parameters params{};
+      for_each_blockchain_parameter( params, [&]( sysio::blockchain_parameter_id id, const auto& ) {
+         size += sysio::detail::varint::unsigned_int_size( to_wire_id( id ) );
+      } );
+      return size;
+   }
+}
+
+#ifndef SYSIO_NATIVE
+/// libc's abort(), for libc and libc++ code compiled into a contract: there is no host abort, so it fails the action
+/// with a message. (The native tester defines its own, and native contract modules redirect the name: see
+/// native_abort.hpp.)
+extern "C" __attribute__((noreturn)) void abort() {
+   using sysio::internal_use_do_not_use::abort_message;
+   sysio::internal_use_do_not_use::sysio_assert_message( abort_message.data(), abort_message.size() );
+}
+#endif
+
+// The two hooks below keep the vendored cdt-musl and cdt-libcxx unchanged. Each calls a name that used to be a host
+// function and no longer is; defining it here resolves the call inside the contract, so no import is left. Neither
+// is part of the contract-facing API.
+
+/// The console output hook of cdt-musl's stdio: printf's _putchar and __stdio_write call it with each chunk of
+/// output. One print_fmt call per chunk.
+extern "C" void prints_l( const char* text, size_t size ) {
+   sysio::print_fmt( "{}", std::string_view( text, size ) );
+}
+
+/// The assert hook of cdt-libcxx: its __cxa_pure_virtual calls sysio_assert(false, "pure virtual method called").
+extern "C" void sysio_assert( unsigned int test, const char* msg ) {
+   sysio::check( test != 0, msg );
+}
 
 namespace sysio {
    extern "C" {
       __attribute__((sysio_wasm_import))
       uint64_t current_time();
-     __attribute__((sysio_wasm_import))
-     void set_blockchain_parameters_packed(char*, uint32_t);
-     __attribute__((sysio_wasm_import))
-     uint32_t get_blockchain_parameters_packed(char*, uint32_t);
-     __attribute__((sysio_wasm_import))
-     int64_t set_proposed_producers( char *producer_data, uint32_t producer_data_size );
      __attribute__((sysio_wasm_import))
      uint32_t get_active_producers(uint64_t*, uint32_t);
    }
@@ -51,26 +133,51 @@ namespace sysio {
 
    // privileged.hpp
    void set_blockchain_parameters(const sysio::blockchain_parameters& params) {
-      char buf[sizeof(sysio::blockchain_parameters)];
-      sysio::datastream<char *> ds( buf, sizeof(buf) );
-      ds << params;
-      set_blockchain_parameters_packed( buf, ds.tellp() );
+      char buf[packed_blockchain_parameters_size()];
+      sysio::datastream<char*> ds( buf, sizeof(buf) );
+      ds << sysio::unsigned_int( blockchain_parameter_count() );
+      for_each_blockchain_parameter( params, [&]( sysio::blockchain_parameter_id id, const auto& value ) {
+         ds << sysio::unsigned_int( to_wire_id( id ) ) << value;
+      } );
+      internal_use_do_not_use::set_parameters_packed( buf, ds.tellp() );
    }
 
    void get_blockchain_parameters(sysio::blockchain_parameters& params) {
-      char buf[sizeof(sysio::blockchain_parameters)];
-      size_t size = get_blockchain_parameters_packed( buf, sizeof(buf) );
-      sysio::check( size <= sizeof(buf), "buffer is too small" );
-      sysio::datastream<const char*> ds( buf, size_t(size) );
-      ds >> params;
-   }
+      char ids[packed_blockchain_parameter_ids_size()];
+      sysio::datastream<char*> ids_ds( ids, sizeof(ids) );
+      ids_ds << sysio::unsigned_int( blockchain_parameter_count() );
+      for_each_blockchain_parameter( params, [&]( sysio::blockchain_parameter_id id, const auto& ) {
+         ids_ds << sysio::unsigned_int( to_wire_id( id ) );
+      } );
 
-   std::optional<uint64_t> set_proposed_producers( const std::vector<producer_key>& prods ) {
-      auto packed_prods = sysio::pack( prods );
-      int64_t ret = set_proposed_producers((char*)packed_prods.data(), packed_prods.size());
-      if (ret >= 0)
-        return static_cast<uint64_t>(ret);
-      return {};
+      char buf[packed_blockchain_parameters_size()];
+      const uint32_t size = internal_use_do_not_use::get_parameters_packed( ids, ids_ds.tellp(), buf, sizeof(buf) );
+      sysio::check( size == sizeof(buf), "get_blockchain_parameters: unexpected size of the packed parameters" );
+
+      sysio::datastream<const char*> ds( buf, size );
+      sysio::unsigned_int count;
+      ds >> count;
+      sysio::check( count.value == blockchain_parameter_count(),
+                    "get_blockchain_parameters: unexpected number of packed parameters" );
+      // One bit per id: every id must arrive exactly once, or a member would be left unread.
+      static_assert( blockchain_parameter_count() <= sizeof(uint32_t) * 8 );
+      uint32_t seen = 0;
+      for ( uint32_t i = 0; i < count.value; ++i ) {
+         sysio::unsigned_int wire_id;
+         ds >> wire_id;
+         bool known = false;
+         for_each_blockchain_parameter( params, [&]( sysio::blockchain_parameter_id id, auto& value ) {
+            if ( to_wire_id( id ) == wire_id.value ) {
+               const uint32_t bit = uint32_t{1} << to_wire_id( id );
+               sysio::check( ( seen & bit ) == 0, "get_blockchain_parameters: duplicate parameter id" );
+               seen |= bit;
+               ds >> value;
+               known = true;
+            }
+         } );
+         sysio::check( known, "get_blockchain_parameters: unknown parameter id" );
+      }
+      sysio::check( ds.remaining() == 0, "get_blockchain_parameters: trailing bytes after the packed parameters" );
    }
 
    // system.hpp

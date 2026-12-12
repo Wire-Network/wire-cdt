@@ -210,8 +210,11 @@ namespace sysio {
             return size;
          }
          
+         /// Prints the rope's text.
          void print()const {
-            sysio::print(c_str());
+            char* text = c_str();
+            sysio::print_fmt( "{}", std::string_view( text, size ) );
+            delete[] text;
          }
          
          char* c_str()const {

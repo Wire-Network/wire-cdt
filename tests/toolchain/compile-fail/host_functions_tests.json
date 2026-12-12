@@ -15,7 +15,6 @@
           "codegen error.*bool kvidxerase",
           "codegen error.*bool kvidxupdate",
           "codegen error.*bool setpp\\b",
-          "codegen error.*bool setppex",
           "codegen error.*bool swpp",
           "codegen error.*bool spp\\b",
           "codegen error.*bool sendil\\b"

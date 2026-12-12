@@ -25,17 +25,16 @@ extern "C" {
    int64_t get_ram_usage( capi_name account ) {
       return intrinsics::get().call<intrinsics::get_ram_usage>(account);
    }
-   int64_t set_proposed_producers( char *producer_data, uint32_t producer_data_size ) {
+   void set_proposed_producers( const char* producer_data, uint32_t producer_data_size ) {
       return intrinsics::get().call<intrinsics::set_proposed_producers>(producer_data, producer_data_size);
    }
-   int64_t set_proposed_producers_ex( uint64_t producer_data_format, char *producer_data, uint32_t producer_data_size ) {
-      return intrinsics::get().call<intrinsics::set_proposed_producers_ex>(producer_data_format, producer_data, producer_data_size);
+   uint32_t get_parameters_packed( const char* packed_parameter_ids, uint32_t packed_parameter_ids_size,
+                                   char* packed_parameters, uint32_t packed_parameters_size ) {
+      return intrinsics::get().call<intrinsics::get_parameters_packed>(packed_parameter_ids, packed_parameter_ids_size,
+                                                                        packed_parameters, packed_parameters_size);
    }
-   uint32_t get_blockchain_parameters_packed( char* data, uint32_t datalen ) {
-      return intrinsics::get().call<intrinsics::get_blockchain_parameters_packed>(data, datalen);
-   }
-   void set_blockchain_parameters_packed( char* data, uint32_t datalen ) {
-      return intrinsics::get().call<intrinsics::set_blockchain_parameters_packed>(data, datalen);
+   void set_parameters_packed( const char* packed_parameters, uint32_t packed_parameters_size ) {
+      return intrinsics::get().call<intrinsics::set_parameters_packed>(packed_parameters, packed_parameters_size);
    }
    bool is_privileged( capi_name account ) {
       return intrinsics::get().call<intrinsics::is_privileged>(account);
@@ -43,48 +42,50 @@ extern "C" {
    void set_privileged( capi_name account, bool is_priv ) {
       return intrinsics::get().call<intrinsics::set_privileged>(account, is_priv);
    }
-   bool is_feature_activated( const capi_checksum256* feature_digest ) {
-      return intrinsics::get().call<intrinsics::is_feature_activated>(feature_digest);
+   bool is_feature_activated( const char* feature_digest, uint32_t feature_digest_len ) {
+      return intrinsics::get().call<intrinsics::is_feature_activated>(feature_digest, feature_digest_len);
    }
-   void preactivate_feature( const capi_checksum256* feature_digest ) {
-      return intrinsics::get().call<intrinsics::preactivate_feature>(feature_digest);
+   void preactivate_feature( const char* feature_digest, uint32_t feature_digest_len ) {
+      return intrinsics::get().call<intrinsics::preactivate_feature>(feature_digest, feature_digest_len);
    }
    uint32_t get_active_producers( capi_name* producers, uint32_t datalen ) {
       return intrinsics::get().call<intrinsics::get_active_producers>(producers, datalen);
    }
-   void assert_recover_key( const capi_checksum256* digest, const char* sig, size_t siglen, const char* pub, size_t publen ) {
-      return intrinsics::get().call<intrinsics::assert_recover_key>(digest, sig, siglen, pub, publen);
+   void assert_recover_key( const char* digest, uint32_t digest_len, const char* sig, uint32_t siglen,
+                            const char* pub, uint32_t publen ) {
+      return intrinsics::get().call<intrinsics::assert_recover_key>(digest, digest_len, sig, siglen, pub, publen);
    }
-   int32_t ed25519_verify( const char* sig, uint32_t sig_len, const char* pub, uint32_t pub_len,
-                           const char* msg, uint32_t msg_len ) {
-      return intrinsics::get().call<intrinsics::ed25519_verify>(sig, sig_len, pub, pub_len, msg, msg_len);
+   int32_t ed25519_verify( const char* msg, uint32_t msg_len, const char* sig, uint32_t sig_len,
+                           const char* pub, uint32_t pub_len ) {
+      return intrinsics::get().call<intrinsics::ed25519_verify>(msg, msg_len, sig, sig_len, pub, pub_len);
    }
-   int recover_key( const capi_checksum256* digest, const char* sig, size_t siglen, char* pub, size_t publen ) {
-      return intrinsics::get().call<intrinsics::recover_key>(digest, sig, siglen, pub, publen);
+   int32_t recover_key( const char* digest, uint32_t digest_len, const char* sig, uint32_t siglen,
+                        char* pub, uint32_t publen ) {
+      return intrinsics::get().call<intrinsics::recover_key>(digest, digest_len, sig, siglen, pub, publen);
    }
-   void assert_sha256( const char* data, uint32_t length, const capi_checksum256* hash ) {
-      return intrinsics::get().call<intrinsics::assert_sha256>(data, length, hash);
+   void assert_sha256( const char* data, uint32_t length, const char* hash, uint32_t hash_len ) {
+      return intrinsics::get().call<intrinsics::assert_sha256>(data, length, hash, hash_len);
    }
-   void assert_sha1( const char* data, uint32_t length, const capi_checksum160* hash ) {
-      return intrinsics::get().call<intrinsics::assert_sha1>(data, length, hash);
+   void assert_sha1( const char* data, uint32_t length, const char* hash, uint32_t hash_len ) {
+      return intrinsics::get().call<intrinsics::assert_sha1>(data, length, hash, hash_len);
    }
-   void assert_sha512( const char* data, uint32_t length, const capi_checksum512* hash ) {
-      return intrinsics::get().call<intrinsics::assert_sha512>(data, length, hash);
+   void assert_sha512( const char* data, uint32_t length, const char* hash, uint32_t hash_len ) {
+      return intrinsics::get().call<intrinsics::assert_sha512>(data, length, hash, hash_len);
    }
-   void assert_ripemd160( const char* data, uint32_t length, const capi_checksum160* hash ) {
-      return intrinsics::get().call<intrinsics::assert_ripemd160>(data, length, hash);
+   void assert_ripemd160( const char* data, uint32_t length, const char* hash, uint32_t hash_len ) {
+      return intrinsics::get().call<intrinsics::assert_ripemd160>(data, length, hash, hash_len);
    }
-   void sha256( const char* data, uint32_t length, capi_checksum256* hash ) {
-      return intrinsics::get().call<intrinsics::sha256>(data, length, hash);
+   void sha256( const char* data, uint32_t length, char* hash, uint32_t hash_len ) {
+      return intrinsics::get().call<intrinsics::sha256>(data, length, hash, hash_len);
    }
-   void sha1( const char* data, uint32_t length, capi_checksum160* hash ) {
-      return intrinsics::get().call<intrinsics::sha1>(data, length, hash);
+   void sha1( const char* data, uint32_t length, char* hash, uint32_t hash_len ) {
+      return intrinsics::get().call<intrinsics::sha1>(data, length, hash, hash_len);
    }
-   void sha512( const char* data, uint32_t length, capi_checksum512* hash ) {
-      return intrinsics::get().call<intrinsics::sha512>(data, length, hash);
+   void sha512( const char* data, uint32_t length, char* hash, uint32_t hash_len ) {
+      return intrinsics::get().call<intrinsics::sha512>(data, length, hash, hash_len);
    }
-   void ripemd160( const char* data, uint32_t length, capi_checksum160* hash ) {
-      return intrinsics::get().call<intrinsics::ripemd160>(data, length, hash);
+   void ripemd160( const char* data, uint32_t length, char* hash, uint32_t hash_len ) {
+      return intrinsics::get().call<intrinsics::ripemd160>(data, length, hash, hash_len);
    }
    int32_t check_transaction_authorization( const char* trx_data,     uint32_t trx_size,
                                     const char* pubkeys_data, uint32_t pubkeys_size,
@@ -103,9 +104,6 @@ extern "C" {
    }
    uint64_t  current_time() {
       return intrinsics::get().call<intrinsics::current_time>();
-   }
-   uint64_t  publication_time() {
-      return intrinsics::get().call<intrinsics::publication_time>();
    }
    uint32_t read_action_data( void* msg, uint32_t len ) {
       return intrinsics::get().call<intrinsics::read_action_data>(msg, len);
@@ -134,23 +132,11 @@ extern "C" {
    bool is_account( capi_name name ) {
       return intrinsics::get().call<intrinsics::is_account>(name);
    }
-   size_t read_transaction(char *buffer, size_t size) {
+   uint32_t read_transaction( char* buffer, uint32_t size ) {
       return intrinsics::get().call<intrinsics::read_transaction>(buffer, size);
    }
-   size_t transaction_size() {
-      return intrinsics::get().call<intrinsics::transaction_size>();
-   }
-   uint32_t expiration() {
-      return intrinsics::get().call<intrinsics::expiration>();
-   }
-   int tapos_block_prefix() {
-      return intrinsics::get().call<intrinsics::tapos_block_prefix>();
-   }
-   int tapos_block_num() {
-      return intrinsics::get().call<intrinsics::tapos_block_num>();
-   }
-   int get_action( uint32_t type, uint32_t index, char* buff, size_t size ) {
-      return intrinsics::get().call<intrinsics::get_action>(type, index, buff, size);
+   int32_t get_action( uint32_t index, char* buff, uint32_t size ) {
+      return intrinsics::get().call<intrinsics::get_action>(index, buff, size);
    }
    void send_inline(char *serialized_action, size_t size) {
       return intrinsics::get().call<intrinsics::send_inline>(serialized_action, size);
@@ -509,67 +495,67 @@ extern "C" {
    int32_t _sysio_f32_trunc_i32s( float af ) {
       softfloat32_t a = to_softfloat32(af);
       if (_sysio_f32_ge(af, 2147483648.0f) || _sysio_f32_lt(af, -2147483648.0f))
-         sysio_assert(false,  "Error, f32.convert_s/i32 overflow" );
+         sysio::check(false, "Error, f32.convert_s/i32 overflow" );
 
       if (f32_is_nan(a))
-         sysio_assert(false,  "Error, f32.convert_s/i32 unrepresentable");
+         sysio::check(false, "Error, f32.convert_s/i32 unrepresentable");
       return f32_to_i32( to_softfloat32(_sysio_f32_trunc( af )), 0, false );
    }
    int32_t _sysio_f64_trunc_i32s( double af ) {
       softfloat64_t a = to_softfloat64(af);
       if (_sysio_f64_ge(af, 2147483648.0) || _sysio_f64_lt(af, -2147483648.0))
-         sysio_assert(false,  "Error, f64.convert_s/i32 overflow");
+         sysio::check(false, "Error, f64.convert_s/i32 overflow");
       if (f64_is_nan(a))
-         sysio_assert(false,  "Error, f64.convert_s/i32 unrepresentable");
+         sysio::check(false, "Error, f64.convert_s/i32 unrepresentable");
       return f64_to_i32( to_softfloat64(_sysio_f64_trunc( af )), 0, false );
    }
    uint32_t _sysio_f32_trunc_i32u( float af ) {
       softfloat32_t a = to_softfloat32(af);
       if (_sysio_f32_ge(af, 4294967296.0f) || _sysio_f32_le(af, -1.0f))
-         sysio_assert(false,  "Error, f32.convert_u/i32 overflow");
+         sysio::check(false, "Error, f32.convert_u/i32 overflow");
       if (f32_is_nan(a))
-         sysio_assert(false,  "Error, f32.convert_u/i32 unrepresentable");
+         sysio::check(false, "Error, f32.convert_u/i32 unrepresentable");
       return f32_to_ui32( to_softfloat32(_sysio_f32_trunc( af )), 0, false );
    }
    uint32_t _sysio_f64_trunc_i32u( double af ) {
       softfloat64_t a = to_softfloat64(af);
       if (_sysio_f64_ge(af, 4294967296.0) || _sysio_f64_le(af, -1.0))
-         sysio_assert(false,  "Error, f64.convert_u/i32 overflow");
+         sysio::check(false, "Error, f64.convert_u/i32 overflow");
       if (f64_is_nan(a))
-         sysio_assert(false,  "Error, f64.convert_u/i32 unrepresentable");
+         sysio::check(false, "Error, f64.convert_u/i32 unrepresentable");
       return f64_to_ui32( to_softfloat64(_sysio_f64_trunc( af )), 0, false );
    }
    int64_t _sysio_f32_trunc_i64s( float af ) {
       softfloat32_t a = to_softfloat32(af);
       if (_sysio_f32_ge(af, 9223372036854775808.0f) || _sysio_f32_lt(af, -9223372036854775808.0f))
-         sysio_assert(false,  "Error, f32.convert_s/i64 overflow");
+         sysio::check(false, "Error, f32.convert_s/i64 overflow");
       if (f32_is_nan(a))
-         sysio_assert(false,  "Error, f32.convert_s/i64 unrepresentable");
+         sysio::check(false, "Error, f32.convert_s/i64 unrepresentable");
       return f32_to_i64( to_softfloat32(_sysio_f32_trunc( af )), 0, false );
    }
    int64_t _sysio_f64_trunc_i64s( double af ) {
       softfloat64_t a = to_softfloat64(af);
       if (_sysio_f64_ge(af, 9223372036854775808.0) || _sysio_f64_lt(af, -9223372036854775808.0))
-         sysio_assert(false,  "Error, f64.convert_s/i64 overflow");
+         sysio::check(false, "Error, f64.convert_s/i64 overflow");
       if (f64_is_nan(a))
-         sysio_assert(false,  "Error, f64.convert_s/i64 unrepresentable");
+         sysio::check(false, "Error, f64.convert_s/i64 unrepresentable");
 
       return f64_to_i64( to_softfloat64(_sysio_f64_trunc( af )), 0, false );
    }
    uint64_t _sysio_f32_trunc_i64u( float af ) {
       softfloat32_t a = to_softfloat32(af);
       if (_sysio_f32_ge(af, 18446744073709551616.0f) || _sysio_f32_le(af, -1.0f))
-         sysio_assert(false,  "Error, f32.convert_u/i64 overflow");
+         sysio::check(false, "Error, f32.convert_u/i64 overflow");
       if (f32_is_nan(a))
-         sysio_assert(false,  "Error, f32.convert_u/i64 unrepresentable");
+         sysio::check(false, "Error, f32.convert_u/i64 unrepresentable");
       return f32_to_ui64( to_softfloat32(_sysio_f32_trunc( af )), 0, false );
    }
    uint64_t _sysio_f64_trunc_i64u( double af ) {
       softfloat64_t a = to_softfloat64(af);
       if (_sysio_f64_ge(af, 18446744073709551616.0) || _sysio_f64_le(af, -1.0))
-         sysio_assert(false,  "Error, f64.convert_u/i64 overflow");
+         sysio::check(false, "Error, f64.convert_u/i64 overflow");
       if (f64_is_nan(a))
-         sysio_assert(false,  "Error, f64.convert_u/i64 unrepresentable");
+         sysio::check(false, "Error, f64.convert_u/i64 unrepresentable");
       return f64_to_ui64( to_softfloat64(_sysio_f64_trunc( af )), 0, false );
    }
    float _sysio_i32_to_f32( int32_t a )  {
@@ -597,48 +583,8 @@ extern "C" {
       return from_softfloat64(ui64_to_f64( a ));
    }
 
-   void prints_l(const char* cstr, uint32_t len) {
-      return intrinsics::get().call<intrinsics::prints_l>(cstr, len);
-   }
-
-   void prints(const char* cstr) {
-      return intrinsics::get().call<intrinsics::prints>(cstr);
-   }
-
-   void printi(int64_t value) {
-      return intrinsics::get().call<intrinsics::printi>(value);
-   }
-
-   void printui(uint64_t value) {
-      return intrinsics::get().call<intrinsics::printui>(value);
-   }
-
-   void printi128(const int128_t* value) {
-      return intrinsics::get().call<intrinsics::printi128>(value);
-   }
-
-    void printui128(const uint128_t* value) {
-      return intrinsics::get().call<intrinsics::printui128>(value);
-   }
-
-   void printsf(float value) {
-      return intrinsics::get().call<intrinsics::printsf>(value);
-   }
-
-   void printdf(double value) {
-      return intrinsics::get().call<intrinsics::printdf>(value);
-   }
-
-   void printqf(const long double* value) {
-      return intrinsics::get().call<intrinsics::printqf>(value);
-   }
-
-   void printn(uint64_t nm) {
-      return intrinsics::get().call<intrinsics::printn>(nm);
-   }
-
-   void printhex(const void* data, uint32_t len) {
-      return intrinsics::get().call<intrinsics::printhex>(data, len);
+   void print_fmt( const char* fmt, uint32_t fmt_len, const char* args, uint32_t args_len ) {
+      return intrinsics::get().call<intrinsics::print_fmt>(fmt, fmt_len, args, args_len);
    }
 
    void* memset ( void* ptr, int value, size_t num ) {
@@ -669,38 +615,26 @@ extern "C" {
       return (void*)dest;
    }
 
-   void sysio_assert(bool test, const char* msg) {
-      if (!test) {
-         _prints(msg, sysio::cdt::output_stream_kind::std_err);
-         _prints_l("\n", 1, sysio::cdt::output_stream_kind::none);
-         longjmp(*___env_ptr, 1);
-      }
+   // The asserts record the message on std_err and unwind to the test harness's setjmp, the native stand-in for
+   // the host aborting the action.
+   void sysio_assert_message(const char* msg, uint32_t len) {
+      _prints_l(msg, len, sysio::cdt::output_stream_kind::std_err);
+      _prints_l("\n", 1, sysio::cdt::output_stream_kind::none);
+      longjmp(*___env_ptr, 1);
    }
 
-   void sysio_assert_message(bool test, const char* msg, uint32_t len) {
-      if (!test) {
-         _prints_l(msg, len, sysio::cdt::output_stream_kind::std_err);
-         _prints_l("\n", 1, sysio::cdt::output_stream_kind::none);
-         longjmp(*___env_ptr, 1);
-      }
+   void sysio_assert_code(uint64_t code) {
+      char buff[32];
+      snprintf(buff, 32, "%llu", code);
+      _prints(buff, sysio::cdt::output_stream_kind::std_err);
+      _prints_l("\n", 1, sysio::cdt::output_stream_kind::none);
+      longjmp(*___env_ptr, 1);
    }
 
-   void sysio_assert_code(bool test, uint64_t code) {
-      if (!test) {
-         char buff[32];
-         snprintf(buff, 32, "%llu", code);
-         _prints(buff, sysio::cdt::output_stream_kind::std_err);
-         _prints_l("\n", 1, sysio::cdt::output_stream_kind::none);
-         longjmp(*___env_ptr, 1);
-      }
-   }
-
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Winvalid-noreturn"
    void abort() {
-      sysio_assert(false, "abort");
+      using sysio::internal_use_do_not_use::abort_message;
+      sysio_assert_message(abort_message.data(), abort_message.size());
    }
-#pragma clang diagnostic pop
 
    void set_finalizers(uint64_t packed_finalizer_format, const char* data, uint32_t len) {
       intrinsics::get().call<intrinsics::set_finalizers>(packed_finalizer_format, data, len);
@@ -708,13 +642,17 @@ extern "C" {
   
 } // extern "C"
 
-int32_t blake2_f( uint32_t rounds, const char* state, uint32_t state_len, const char* msg, uint32_t msg_len, 
-                  const char* t0_offset, uint32_t t0_len, const char* t1_offset, uint32_t t1_len, bool final, char* result, uint32_t result_len) {
-   return intrinsics::get().call<intrinsics::blake2_f>(rounds, state, state_len, msg, msg_len, t0_offset, t0_len, t1_offset, t1_len, final, result, result_len);
+void blake2_f( uint32_t rounds, const char* state, uint32_t state_len, const char* msg, uint32_t msg_len,
+               const char* t0_offset, uint32_t t0_len, const char* t1_offset, uint32_t t1_len, bool final, char* result, uint32_t result_len) {
+   intrinsics::get().call<intrinsics::blake2_f>(rounds, state, state_len, msg, msg_len, t0_offset, t0_len, t1_offset, t1_len, final, result, result_len);
 }
 
-int32_t k1_recover( const char* sig, uint32_t sig_len, const char* dig, uint32_t dig_len, char* pub, uint32_t pub_len) {
-   return intrinsics::get().call<intrinsics::k1_recover>(sig, sig_len, dig, dig_len, pub, pub_len);
+void blake2b_256( const char* data, uint32_t data_len, char* hash, uint32_t hash_len ) {
+   intrinsics::get().call<intrinsics::blake2b_256>(data, data_len, hash, hash_len);
+}
+
+int32_t k1_recover( const char* dig, uint32_t dig_len, const char* sig, uint32_t sig_len, char* pub, uint32_t pub_len) {
+   return intrinsics::get().call<intrinsics::k1_recover>(dig, dig_len, sig, sig_len, pub, pub_len);
 }
 
 int32_t alt_bn128_add( const char* op1, uint32_t op1_len, const char* op2, uint32_t op2_len, char* result, uint32_t result_len) {
@@ -747,19 +685,19 @@ int32_t bls_g2_add(const char* op1, uint32_t op1_len, const char* op2, uint32_t 
     return intrinsics::get().call<intrinsics::bls_g2_add>(op1, op1_len, op2, op2_len, res, res_len);
 }
 
-int32_t bls_g1_weighted_sum(const char* points, uint32_t points_len, const char* scalars, uint32_t scalars_len, uint32_t n, char* res, uint32_t res_len)
+int32_t bls_g1_weighted_sum(const char* points, uint32_t points_len, const char* scalars, uint32_t scalars_len, char* res, uint32_t res_len)
 {
-    return  intrinsics::get().call<intrinsics::bls_g1_weighted_sum>(points, points_len, scalars, scalars_len, n, res, res_len);
+    return  intrinsics::get().call<intrinsics::bls_g1_weighted_sum>(points, points_len, scalars, scalars_len, res, res_len);
 }
 
-int32_t bls_g2_weighted_sum(const char* points, uint32_t points_len, const char* scalars, uint32_t scalars_len, uint32_t n, char* res, uint32_t res_len)
+int32_t bls_g2_weighted_sum(const char* points, uint32_t points_len, const char* scalars, uint32_t scalars_len, char* res, uint32_t res_len)
 {
-    return  intrinsics::get().call<intrinsics::bls_g2_weighted_sum>(points, points_len, scalars, scalars_len, n, res, res_len);
+    return  intrinsics::get().call<intrinsics::bls_g2_weighted_sum>(points, points_len, scalars, scalars_len, res, res_len);
 }
 
-int32_t bls_pairing(const char* g1_points, uint32_t g1_points_len, const char* g2_points, uint32_t g2_points_len, uint32_t n, char* res, uint32_t res_len)
+int32_t bls_pairing(const char* g1_points, uint32_t g1_points_len, const char* g2_points, uint32_t g2_points_len, char* res, uint32_t res_len)
 {
-    return intrinsics::get().call<intrinsics::bls_pairing>(g1_points, g1_points_len, g2_points, g2_points_len, n, res, res_len);
+    return intrinsics::get().call<intrinsics::bls_pairing>(g1_points, g1_points_len, g2_points, g2_points_len, res, res_len);
 }
 
 int32_t bls_g1_map(const char* e, uint32_t e_len, char* res, uint32_t res_len)
@@ -772,9 +710,9 @@ int32_t bls_g2_map(const char* e, uint32_t e_len, char* res, uint32_t res_len)
     return intrinsics::get().call<intrinsics::bls_g2_map>(e, e_len, res, res_len);
 }
 
-int32_t bls_fp_mod(const char* s, uint32_t s_len, char* res, uint32_t res_len)
+void bls_fp_mod(const char* s, uint32_t s_len, char* res, uint32_t res_len)
 {
-    return intrinsics::get().call<intrinsics::bls_fp_mod>(s, s_len, res, res_len);
+    intrinsics::get().call<intrinsics::bls_fp_mod>(s, s_len, res, res_len);
 }
 
 int32_t bls_fp_mul(const char* op1, uint32_t op1_len, const char* op2, uint32_t op2_len, char* res, uint32_t res_len)

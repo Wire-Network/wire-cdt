@@ -2,12 +2,12 @@
 #include <stddef.h>
 
 void test_system( void ) {
-   sysio_assert(0, NULL);
-   sysio_assert_message(0, NULL, 0);
-   sysio_assert_code(0, 0);
-   sysio_exit(0);
    current_time();
-   is_feature_activated(NULL);
+   is_feature_activated(NULL, 0);
    get_sender();
    get_ram_usage(0);
+   // These never return; each in its own branch so every one is referenced.
+   if (current_time() == 1) sysio_assert_message(NULL, 0);
+   if (current_time() == 2) sysio_assert_code(0);
+   sysio_exit(0);
 }

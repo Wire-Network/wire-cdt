@@ -225,7 +225,7 @@ find each one for you.
 | `EOSIO_DISPATCH` | `SYSIO_DISPATCH` |
 | `EOSLIB_SERIALIZE` | `SYSLIB_SERIALIZE` |
 | `EOSLIB_SERIALIZE_DERIVED` | `SYSLIB_SERIALIZE_DERIVED` |
-| `eosio_assert` (C API) | `sysio_assert` |
+| `eosio_assert(test, msg)` (C API) | `sysio::check(test, msg)`; see [Step 4](#step-4--host-functions-added-and-removed) |
 | `eosio_exit` | `sysio_exit` |
 | `CONTRACT` / `ACTION` / `TABLE` | unchanged (they expand to the `sysio` attributes) |
 
@@ -246,7 +246,9 @@ grep -rl 'eosio\|EOSIO\|EOSLIB' src include \
 
 The second expression is not redundant. `_` is a word character, so `\beosio\b` finds no boundary
 in `eosio_assert` and leaves the whole C API — `eosio_assert`, `eosio_assert_message`,
-`eosio_assert_code`, `eosio_exit` — untouched. They are named explicitly instead.
+`eosio_assert_code`, `eosio_exit` — untouched. They are named explicitly instead. Wire's asserts take no
+condition, though, and `sysio_assert` does not exist, so the renamed calls still fail to compile: turn each into
+`sysio::check(test, msg)` or `sysio::check(test, code)` (see [Step 4](#step-4--host-functions-added-and-removed)).
 
 Review the diff before trusting it: a `sed` this broad will also rewrite `eosio.token` to
 `sysio.token` inside string literals and `"eosio"_n` to `"sysio"_n`. On Wire those renames are
@@ -662,6 +664,7 @@ Antelope; what changed is only *who* the payment lands on by default.
 | `get_ram_usage(account) → int64_t` | Bytes currently used by an account. `<sysio/system.h>`. |
 | `get_permission_lower_bound(account, permission, buffer, size)` | Iterate an account's permissions from a starting point. `<sysio/permission.h>`. |
 | `blake2b_256(data, data_len, hash, hash_len)` | BLAKE2b-256 hash. `<sysio/crypto_ext.h>`. (`blake2_f`, the compression-function primitive, is in both.) |
+| `print_fmt(fmt, fmt_len, args, args_len)` | `std::format`-style console output in one call. Use it through `sysio::print_fmt` / `sysio::print`; see [Printing](#printing). |
 
 ### Removed on Wire
 
@@ -674,8 +677,18 @@ Antelope; what changed is only *who* the payment lands on by default.
 | `add_security_group_participants`, `remove_security_group_participants`, `in_active_security_group`, `get_active_security_group` | No equivalent. Wire does not implement security groups. |
 | `set_kv_parameters_packed` | No equivalent. Wire's KV parameters are not settable from a contract. |
 | `send_context_free_inline`, `get_context_free_data` | See [Features with no Wire equivalent](#features-with-no-wire-equivalent). |
+| `prints`, `prints_l`, `printi`, `printui`, `printi128`, `printui128`, `printsf`, `printdf`, `printqf`, `printn`, `printhex` | `sysio::print_fmt`, or `sysio::print`, which keeps its meaning; see [Printing](#printing). C `printf` and `puts` still work. |
+| `sysio_assert(test, msg)` | `sysio::check(test, msg)`. The C API keeps `sysio_assert_message(msg, len)` and `sysio_assert_code(code)`, which take no condition and always abort. |
+| `abort` | Nothing to do: CDT's libc provides `abort()`, which fails the action with `abort() called`. |
+| `memcmp` | Nothing to do: CDT's libc provides it. |
+| `publication_time` | No equivalent: it was the current block's time. Use `current_time_point()`. |
+| `transaction_size`, `expiration`, `tapos_block_num`, `tapos_block_prefix` | `read_transaction` returns the packed transaction; unpack its `sysio::transaction_header` for the expiration and TAPOS fields. |
+| `set_proposed_producers_ex` | `set_proposed_producers`, which now takes the packed `producer_authority` schedule. Convert a legacy `producer_key` schedule with `sysio::to_producer_authorities`. |
+| `get_blockchain_parameters_packed`, `set_blockchain_parameters_packed` | `get_parameters_packed` / `set_parameters_packed`, by parameter id. The `sysio::get_blockchain_parameters` / `set_blockchain_parameters` wrappers are unchanged apart from the struct. |
 
-The last three rows fail at compile time rather than deploy, because CDT no longer declares them:
+The security-group, `set_kv_parameters_packed` and context-free rows fail at compile time rather than deploy,
+because CDT no longer declares them; so does every other removed function except `abort` and `memcmp`, which libc
+still provides:
 
 - `#include <sysio/security_group.h>` → `fatal error: 'sysio/security_group.h' file not found`; the
   header is gone entirely.
@@ -689,22 +702,36 @@ The last three rows fail at compile time rather than deploy, because CDT no long
 `check_permission_authorization` takes no delay, because Wire has no delayed transactions. Drop `delay_us` from a raw
 call, and the `provided_delay` argument from a call to the C++ overload.
 
+Every buffer is a pointer and a length, and a buffer whose size the function fixes must have exactly that size or the
+action fails. A function whose output size varies copies as much as fits and returns the full size, so a zero-size
+call is the size query. The C API headers carry the exact signatures; the changes from Antelope:
+
+| Function(s) | Change |
+|---|---|
+| `sysio_assert_message`, `sysio_assert_code` | No condition argument: they always abort. `sysio::check` tests the condition first. |
+| `set_proposed_producers` | Takes the packed `vector<producer_authority>` and returns nothing. The C++ wrapper takes `std::vector<producer_authority>` and returns `void`; the `producer_key` overload is gone (`sysio::to_producer_authorities` converts). |
+| `get_action` | `get_action(index, buffer, size)`: no type argument, since there are no context-free actions. Returns -1 for an index out of range. The C++ wrapper is `sysio::get_action(index)`. |
+| `sha1`, `sha256`, `sha512`, `ripemd160` and their `assert_` forms | Take the hash as a pointer and its length (20, 32, 64, 20). The C++ wrappers are unchanged. |
+| `recover_key`, `assert_recover_key` | Take the digest as a pointer and its length (32). `recover_key` returns -1 for a malformed or unrecoverable signature. |
+| `is_feature_activated`, `preactivate_feature` | Take the digest as a pointer and its length (32). |
+| `k1_recover` | Digest first: `k1_recover(digest, 32, sig, 65, pub, 65)`, in C and C++. |
+| `ed25519_verify` | Message first: `ed25519_verify(msg, msg_len, sig, 64, pub, 32)`; the C++ span wrapper is `ed25519_verify(message, signature, public_key)`. |
+| `blake2_f`, `blake2b_256`, `bls_fp_mod` | Return nothing; a wrong size fails the action. |
+| `bls_g1_weighted_sum`, `bls_g2_weighted_sum`, `bls_pairing` | No count argument: the host derives it from the spans. |
+| `alt_bn128_pair` | Returns 1 if the pairing check holds, 0 if it does not, -1 for an invalid point. |
+| `sysio::blockchain_parameters` | Drops `max_transaction_delay`, as the chain's configuration does. |
+
 ### Unchanged
 
 Everything else you already use is present with the same signature: `require_auth`, `require_auth2`,
 `has_auth`, `require_recipient`, `is_account`, `send_inline`,
-`read_action_data`, `action_data_size`, `current_receiver`, `publication_time`, `get_sender`,
-`get_code_hash`, `set_action_return_value`, `current_time`, `get_block_num`, `is_feature_activated`,
-the whole `print*` family, the transaction and TAPOS accessors, `check_transaction_authorization`,
-the `privileged.h` accessors that remain
-(`get_resource_limits`, `set_resource_limits`, `set_proposed_producers`,
-`set_proposed_producers_ex`, `get_blockchain_parameters_packed`,
-`set_blockchain_parameters_packed`, `set_privileged` — but not `set_kv_parameters_packed`, removed
-above), `set_finalizers`, and the full
-cryptographic surface — `sha1`/`sha256`/`sha512`/`ripemd160` with their `assert_` forms, `sha3`
-and `keccak` with theirs (`assert_sha3`, `assert_keccak`, both in `<sysio/crypto_ext.hpp>`),
-`recover_key`, `assert_recover_key`, `k1_recover`, `blake2_f`, `alt_bn128_add`/`_mul`/`_pair`,
-`mod_exp`, and the ten `bls_*` functions.
+`read_action_data`, `action_data_size`, `current_receiver`, `get_sender`,
+`get_code_hash`, `set_action_return_value`, `current_time`, `get_block_num`, `read_transaction`,
+`check_transaction_authorization`, the `privileged.h` accessors that remain
+(`get_resource_limits`, `set_resource_limits`, `get_parameters_packed`, `set_parameters_packed`,
+`is_privileged`, `set_privileged` — but not `set_kv_parameters_packed`, removed above), `set_finalizers`,
+`sha3` and `keccak` with their `assert_` forms (`assert_sha3`, `assert_keccak`, both in
+`<sysio/crypto_ext.hpp>`), `alt_bn128_add`/`_mul`, `mod_exp`, and the BLS functions not listed above.
 
 ### Stricter arguments
 
@@ -713,15 +740,14 @@ meaning later. `check()` and the other wrappers already pass valid values. These
 
 | Argument | Wire accepts | Otherwise |
 |---|---|---|
-| `test` on `sysio_assert`, `sysio_assert_message`, `sysio_assert_code` | 0 or 1. CDT declares it `bool`, so `flags & 8` arrives as 1 | the action fails |
 | `code` on `sysio_exit` | 0 only | the action fails |
 | `keccak` on `sha3`, `final` on `blake2_f` | 0 or 1. CDT declares them `bool` | the action fails |
 | `hash_len` on `sha3` | 32 only | the action fails |
 | `struct_version` on `get_code_hash`, `max_version` on `get_wasm_parameters_packed` | 0 only | the action fails |
-| error code on `sysio_assert_code` | a value below the reserved range, even when the assert passes | the action fails |
+| error code on `sysio_assert_code` | a value below the reserved range (`generic_system_error`) | the action fails with a restricted-error-code failure instead of carrying the code |
 | Packed arguments such as `send_inline` data | exactly the packed value, with no trailing bytes | the action fails, or `recover_key` returns -1 |
 | Packed transaction for `check_transaction_authorization` | no transaction extensions | the action fails |
-| Output buffer of `alt_bn128_add`, `alt_bn128_mul`, `mod_exp`, `blake2_f` and `k1_recover` | exactly the result's size, which for `mod_exp` is the modulus size | returns -1 |
+| A buffer whose size the function fixes (digests, points, keys, signatures, `mod_exp`'s result) | exactly that size, which for `mod_exp`'s result is the modulus size | the action fails |
 
 ### Stricter action dispatch
 
@@ -746,6 +772,28 @@ arguments it uses.
 
 An inline action to an action with no arguments carries no data. Send it with `std::tuple<>{}`: a
 `std::vector<char>{}` packs its length, one byte, which the receiving action rejects.
+
+### Printing
+
+The chain has one console host function, `print_fmt`, which formats like `std::format`:
+
+```cpp
+sysio::print_fmt( "{} paid {} to {} ({:?})\n", from, quantity, to, memo );
+sysio::print_fmt( "{:>12} {:#x} {:.3f}\n", "aligned", 255u, 3.14159 );
+```
+
+- The format string is checked against the arguments **at compile time**: a missing argument, a malformed field, or
+  a spec that does not fit its argument (`{:d}` on a string) fails to compile. `{{` and `}}` print a brace.
+- The arguments are integers up to 128 bits, `float`, `double`, `long double`, `bool`, `char`, strings
+  (`std::string`, `std::string_view`, `const char*`, `char` arrays), `sysio::name`, bytes (`checksum256` and the
+  other `fixed_bytes`, a `std::span` of bytes — printed as lowercase hex), and `asset`, `extended_asset`, `symbol`,
+  `symbol_code` and `extended_symbol`, which print as their strings. Cast an enum to its underlying type.
+- The contract only packs the arguments; the node formats them, and only when its console output is on. A bad
+  format passed through `fmt::runtime` prints an error marker instead of failing the action.
+- `sysio::print( a, b, c )` still concatenates its arguments, in one `print_fmt` call when they are all
+  `print_fmt` arguments. A type with a `print()` member still prints through it,
+  and in a `print` with several arguments so does one with a `print(const T&)` function in its namespace.
+- `print_f` is gone: rewrite `print_f( "x = %\n", x )` as `print_fmt( "x = {}\n", x )`.
 
 ---
 
@@ -819,6 +867,8 @@ None of this is required to ship. Do it after the contract builds, deploys and p
    table, whether the contract absorbs the RAM (`get_self()`) or the client supplies
    `sysio.payer`.
 8. Replace any `send_deferred` with an inline action, an off-chain relayer, or a crank action.
+   Rewrite `print_f` calls as `print_fmt` with `{}` fields, `eosio_assert`-style calls as `sysio::check`, and the
+   raw host calls whose signatures changed ([Step 4](#changed-on-wire)).
 9. Regenerate the ABI and diff it with `cdt-abidiff`, which compares every section including the
    table metadata this port changes.
 10. Test natively — see [native-tester-compilation.md](native-tester-compilation.md).
