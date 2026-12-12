@@ -34,13 +34,13 @@ ls -la "$dir"
 "$here/verify-scripts.sh"
 
 if [[ -n "$version" ]]; then
-   "$here/verify-tgz.sh" "$dir/wire-cdt-${version}-x86_64.tar.gz"
+   "$here/verify-tgz.sh" --run "$dir/wire-cdt-${version}-x86_64.tar.gz"
    # --no-service: the macOS tarball must carry no Linux service payload.
    "$here/verify-tgz.sh" --no-service "$dir/wire-cdt-${version}-macos-arm64.tar.gz"
    "$here/verify-deb.sh" "$dir/wire-cdt_${version}_amd64.deb" "$dir/wire-cdt-dev_${version}_amd64.deb"
    "$here/verify-rpm.sh" "$dir/wire-cdt-${version}-x86_64.rpm" "$dir/wire-cdt-dev-${version}-x86_64.rpm"
 else
-   "$here/verify-tgz.sh" "$dir"/wire-cdt-*-x86_64.tar.gz
+   "$here/verify-tgz.sh" --run "$dir"/wire-cdt-*-x86_64.tar.gz
    "$here/verify-deb.sh" "$dir"/wire-cdt_*_amd64.deb "$dir"/wire-cdt-dev_*_amd64.deb
    "$here/verify-rpm.sh" "$dir"/wire-cdt-[0-9]*.rpm "$dir"/wire-cdt-dev-*.rpm
 fi

@@ -2,7 +2,7 @@
 # by cmake/cpack-project-config.cmake.
 #
 # Turns the staged self-contained tree into the DISTRO-TOOLCHAIN layout -- the
-# shape Debian/Fedora use for a bundled compiler (/usr/lib/llvm-18/...):
+# shape Debian/Fedora use for a bundled compiler (/usr/lib/llvm-23/...):
 #
 #   /usr/lib/cdt/                     the ENTIRE self-contained toolchain
 #     bin/                            ALL real binaries, INCLUDING the bundled
@@ -74,7 +74,7 @@ foreach(_wire_root IN LISTS _wire_roots)
    #
    # Only the two files that bake @CDT_ROOT_DIR@ absolutely need swapping:
    # cdt-config.cmake (its first branch short-circuits discovery) and
-   # CDTWasmToolchain.cmake (every compiler path is baked, no discovery at all).
+   # CDTWasmToolchain.cmake (the fallback CDT root).
    # CDTMacros.cmake / CDTInternalMacros.cmake bake nothing -- they resolve
    # through the RUNTIME ${CDT_ROOT} that cdt-config produces.
    if(IS_DIRECTORY "${_wire_home}/lib/cmake/cdt")

@@ -114,6 +114,13 @@ jobs:
         - uses: actions/checkout@v5
           with:
             submodules: recursive
+        - name: Refresh LLVM packages for a release build
+          if: github.ref_type == 'tag'
+          run: |
+            . /etc/os-release
+            apt-get update
+            apt-get install -y -t "llvm-toolchain-${VERSION_CODENAME}-23" \
+              clang-23 llvm-23-dev libclang-23-dev libclang-rt-23-dev lld-23
         - name: Restore ccache
           id: restore-ccache
           uses: actions/cache/restore@v5
@@ -160,6 +167,7 @@ jobs:
             export VCPKG_BINARY_SOURCES="clear;files,$PWD/.vcpkg-binary-cache,readwrite"
             cmake --version
             ccache --version
+            dpkg-query -W clang-23 llvm-23-dev libclang-23-dev lld-23
 
             chown -R "$(id -u):$(id -g)" "$PWD"
             ./vcpkg/bootstrap-vcpkg.sh
@@ -172,6 +180,7 @@ jobs:
               -DCMAKE_MAKE_PROGRAM=/usr/bin/ninja \
               -DCMAKE_TOOLCHAIN_FILE="$PWD/vcpkg/scripts/buildsystems/vcpkg.cmake" \
               -DCMAKE_BUILD_TYPE=Release \
+              -DCDT_REQUIRE_RELEASE_LLVM=${{ github.ref_type == 'tag' && 'ON' || 'OFF' }} \
               -DVCPKG_TARGET_TRIPLET=x64-linux-release \
               -DVCPKG_HOST_TRIPLET=x64-linux-release \
               -DVCPKG_OVERLAY_TRIPLETS="$PWD/.github/vcpkg-triplets"

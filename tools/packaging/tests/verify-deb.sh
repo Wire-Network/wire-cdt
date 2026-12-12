@@ -137,6 +137,10 @@ docker run --rm -v "$pkgdir":/pkg -v "$smoke":/smoke ubuntu:24.04 bash -ec "
         test -e /usr/bin/\$banned && { echo \"SMOKE FAIL: /usr/bin/\$banned shipped by wire-cdt\"; exit 1; }
     done
     ls /usr/bin/llvm-* >/dev/null 2>&1 && { echo 'SMOKE FAIL: bare llvm-* in /usr/bin'; exit 1; }
+    # The LLVM tools use the package's private runtime and resource headers.
+    /usr/lib/cdt/bin/llvm-objdump --version >/dev/null
+    test \"\$(/usr/lib/cdt/bin/clang -print-resource-dir)\" = /usr/lib/cdt/lib/clang/23
+    test -s /usr/share/licenses/wire-cdt/llvm/runtime-manifest.txt
     # The packaged toolchain must be reachable through plain find_package(cdt)
     # with no prefix hints at all.
     cmake -S /smoke/fp -B /tmp/fp > /tmp/fp.log 2>&1 || { echo 'SMOKE FAIL: find_package(cdt)'; tail -20 /tmp/fp.log; exit 1; }

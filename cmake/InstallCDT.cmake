@@ -7,23 +7,15 @@
 # reach /usr/bin, where it would collide with the distro's own toolchain
 # packages.
 set(CDT_PUBLIC_ENTRY_POINTS "")
-
-macro( cdt_tool_install file )
-   set(BINARY_DIR ${CMAKE_BINARY_DIR}/tools/bin)
-   add_custom_command( TARGET CDTTools POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy ${BINARY_DIR}/${file} ${CMAKE_BINARY_DIR}/bin/ )
-   install(FILES ${BINARY_DIR}/${file}
-      DESTINATION bin COMPONENT base
-      PERMISSIONS OWNER_READ OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
-endmacro( cdt_tool_install )
+set(CDT_NATIVE_TOOL_PATHS "")
 
 macro( cdt_tool_install_and_symlink file symlink )
-   set(BINARY_DIR ${CMAKE_BINARY_DIR}/tools/bin)
-   add_custom_command( TARGET CDTTools POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy ${BINARY_DIR}/${file} ${CMAKE_BINARY_DIR}/bin/ )
+   list(APPEND CDT_NATIVE_TOOL_PATHS "${CMAKE_BINARY_DIR}/tools/bin/${file}")
    if(NOT "${file}" STREQUAL "${symlink}")
       add_custom_command( TARGET CDTTools POST_BUILD
          COMMAND ${CMAKE_COMMAND} -E create_symlink ${file} ${CMAKE_BINARY_DIR}/bin/${symlink} )
    endif()
-   install(FILES ${BINARY_DIR}/${file}
+   install(FILES ${CMAKE_BINARY_DIR}/bin/${file}
       DESTINATION bin COMPONENT base
       PERMISSIONS OWNER_READ OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
    if(NOT "${file}" STREQUAL "${symlink}")
@@ -60,17 +52,8 @@ endmacro( cdt_libraries_install )
 # Ensure bin/ exists before copying anything into it
 add_custom_command( TARGET CDTTools POST_BUILD COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/bin )
 
-# Copy LLVM tools from tools/bin/ to bin/
-foreach(tool llvm-ranlib llvm-ar llvm-nm llvm-objcopy llvm-objdump llvm-readobj llvm-readelf llvm-strip opt llc lld ld.lld clang clang++ wasm-ld)
-   add_custom_command( TARGET CDTTools POST_BUILD
-      COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_BINARY_DIR}/tools/bin/${tool} ${CMAKE_BINARY_DIR}/bin/ 2>/dev/null || true )
-   # Install from bin/ (the POST_BUILD `cmake -E copy` output), NOT tools/bin:
-   # the tools tree exposes several llvm binaries as symlinks into the vcpkg
-   # tool directory, and installing those embeds dead absolute links in the
-   # packages; the bin/ copies are dereferenced real files.
-   install(PROGRAMS ${CMAKE_BINARY_DIR}/bin/${tool}
-      DESTINATION bin COMPONENT base
-      OPTIONAL)
+foreach(tool IN LISTS CDT_LLVM_TOOLS)
+   install(PROGRAMS "${CMAKE_BINARY_DIR}/bin/${tool}" DESTINATION bin COMPONENT base)
 endforeach()
 
 # CDT binutils aliases -- cdt-ar, cdt-ranlib, cdt-nm, ... each a SYMLINK onto its
@@ -96,7 +79,8 @@ endforeach()
 # private to the home. A /usr/bin/cdt-ar would therefore buy nothing and would
 # widen the public surface the layout deliberately keeps minimal.
 foreach(tool ranlib ar nm objcopy objdump readobj readelf strip)
-   add_custom_command( TARGET CDTTools POST_BUILD COMMAND cd ${CMAKE_BINARY_DIR}/bin && ln -sf llvm-${tool} cdt-${tool} 2>/dev/null || true )
+   add_custom_command(TARGET CDTTools POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E create_symlink "llvm-${tool}" "${CMAKE_BINARY_DIR}/bin/cdt-${tool}" VERBATIM)
    # A RELATIVE symlink onto the sibling llvm-* binary: resolves identically in
    # the build tree, the cpack staging tree and after install, under any prefix.
    install(CODE "execute_process(COMMAND \"${CMAKE_COMMAND}\" -E create_symlink \"llvm-${tool}\" \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/bin/cdt-${tool}\")" COMPONENT base)
@@ -112,21 +96,70 @@ foreach(tool cdt-cc cdt-cpp cdt-ld cdt-abidiff cdt-init cdt-codegen cdt-protoc-g
 endforeach()
 
 # Install cdt-protoc (protoc from vcpkg, copied during tools build)
-add_custom_command( TARGET CDTTools POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_BINARY_DIR}/tools/bin/cdt-protoc ${CMAKE_BINARY_DIR}/bin/ )
-install(PROGRAMS ${CMAKE_BINARY_DIR}/tools/bin/cdt-protoc
+list(APPEND CDT_NATIVE_TOOL_PATHS "${CMAKE_BINARY_DIR}/tools/bin/cdt-protoc")
+install(PROGRAMS ${CMAKE_BINARY_DIR}/bin/cdt-protoc
    DESTINATION bin COMPONENT base)
 # cdt-protoc is installed directly rather than through the macro, so it registers
 # itself as a public entry point here (wire-sysio's OPP model generation calls it).
 list(APPEND CDT_PUBLIC_ENTRY_POINTS "cdt-protoc")
 
 # Sysio plugins (built by tools project)
+set(CDT_MODULE_PATHS "")
 foreach(plugin sysio_attrs sysio_codegen)
-   set(PLUGIN_FILE ${CMAKE_BINARY_DIR}/tools/bin/${plugin}${CMAKE_SHARED_LIBRARY_SUFFIX})
-   add_custom_command( TARGET CDTTools POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy ${PLUGIN_FILE} ${CMAKE_BINARY_DIR}/bin/ )
-   install(FILES ${PLUGIN_FILE}
+   list(APPEND CDT_MODULE_PATHS "$<TARGET_FILE:${plugin}>")
+   install(FILES "${CMAKE_BINARY_DIR}/bin/$<TARGET_FILE_NAME:${plugin}>"
       DESTINATION bin COMPONENT base
       PERMISSIONS OWNER_READ OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
 endforeach()
+
+if(APPLE)
+   find_program(CDT_INSTALL_NAME_TOOL install_name_tool REQUIRED)
+   find_program(CDT_OTOOL otool REQUIRED)
+   find_program(CDT_CODESIGN codesign REQUIRED)
+else()
+   find_program(CDT_PATCHELF patchelf REQUIRED)
+endif()
+
+set(runtime_outputs "${CMAKE_BINARY_DIR}/lib/clang/${LLVM_VERSION_MAJOR}/include/stddef.h")
+foreach(tool IN LISTS CDT_LLVM_TOOL_PATHS CDT_NATIVE_TOOL_PATHS)
+   get_filename_component(name "${tool}" NAME)
+   list(APPEND runtime_outputs "${CMAKE_BINARY_DIR}/bin/${name}")
+endforeach()
+foreach(plugin sysio_attrs sysio_codegen)
+   # BYPRODUCTS cannot use target-dependent generator expressions.
+   list(APPEND runtime_outputs "${CMAKE_BINARY_DIR}/bin/${plugin}${CMAKE_SHARED_LIBRARY_SUFFIX}")
+endforeach()
+set(runtime_stamp "${CMAKE_BINARY_DIR}/llvm-runtime.stamp")
+set(runtime_script "${CMAKE_CURRENT_LIST_DIR}/StageLLVMRuntime.cmake")
+add_custom_command(
+   OUTPUT "${runtime_stamp}"
+   BYPRODUCTS ${runtime_outputs}
+   COMMAND ${CMAKE_COMMAND}
+      "-DROOT=${CMAKE_BINARY_DIR}"
+      "-DSTAMP=${runtime_stamp}"
+      "-DLLVM_PREFIX=${LLVM_INSTALL_PREFIX}"
+      "-DLLVM_LIBRARIES=$<TARGET_FILE:LLVM>;$<TARGET_FILE:clang-cpp>"
+      "-DLLVM_VERSION=${LLVM_PACKAGE_VERSION}"
+      "-DLLVM_VERSION_MAJOR=${LLVM_VERSION_MAJOR}"
+      "-DCOMPILER_RESOURCE_DIR=${CDT_CLANG_RESOURCE_DIR}"
+      "-DEXECUTABLES=${CDT_LLVM_TOOL_PATHS};${CDT_NATIVE_TOOL_PATHS}"
+      "-DMODULES=${CDT_MODULE_PATHS}"
+      "-DMULTIARCH=${CMAKE_LIBRARY_ARCHITECTURE}"
+      "-DPATCHELF=${CDT_PATCHELF}"
+      "-DINSTALL_NAME_TOOL=${CDT_INSTALL_NAME_TOOL}"
+      "-DOTOOL=${CDT_OTOOL}"
+      "-DCODESIGN=${CDT_CODESIGN}"
+      -P "${runtime_script}"
+   DEPENDS "${runtime_script}" "${CMAKE_CURRENT_LIST_FILE}"
+      "${CDT_CLANG_RESOURCE_DIR}/include/stddef.h"
+      $<TARGET_FILE:LLVM> $<TARGET_FILE:clang-cpp>
+      ${CDT_LLVM_TOOL_PATHS} ${CDT_TOOLS_TARGETS}
+   COMMENT "Preparing the private LLVM and CDT runtime"
+   VERBATIM)
+add_custom_target(cdt_llvm_runtime DEPENDS "${runtime_stamp}")
+add_dependencies(CDTTools cdt_llvm_runtime)
+set_property(DIRECTORY APPEND PROPERTY ADDITIONAL_CLEAN_FILES
+   "${CMAKE_BINARY_DIR}/lib/llvm" "${CMAKE_BINARY_DIR}/lib/clang" "${CMAKE_BINARY_DIR}/licenses/llvm")
 
 cdt_cmake_install_and_symlink(cdt-config.cmake cdt-config.cmake)
 cdt_cmake_install_and_symlink(CDTWasmToolchain.cmake CDTWasmToolchain.cmake)
