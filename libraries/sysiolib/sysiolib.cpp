@@ -73,7 +73,8 @@ namespace {
 
 #ifndef SYSIO_NATIVE
 /// libc's abort(), for libc and libc++ code compiled into a contract: there is no host abort, so it fails the action
-/// with a message. (The native tester defines its own.)
+/// with a message. (The native tester defines its own, and native contract modules redirect the name: see
+/// native_abort.hpp.)
 extern "C" __attribute__((noreturn)) void abort() {
    using sysio::internal_use_do_not_use::abort_message;
    sysio::internal_use_do_not_use::sysio_assert_message( abort_message.data(), abort_message.size() );

@@ -3,8 +3,10 @@
 #include <fc/crypto/elliptic_ed.hpp>
 #include <fc/crypto/hex.hpp>
 #include <sysio/testing/tester.hpp>
+#include <fmt/format.h>
 #include <array>
 #include <tuple>
+#include <utility>
 
 using namespace sysio::chain;
 using namespace sysio::testing;
@@ -112,27 +114,39 @@ BOOST_FIXTURE_TEST_CASE(batches, ed25519_tester) {
    }
 }
 
-/// Size checks occur in the host and return -1 through the C++ span API.
+/// A wrong signature or key size aborts the transaction in the host, through the C++ span API.
 BOOST_FIXTURE_TEST_CASE(invalid_lengths, ed25519_tester) {
-   for (auto member : {&ed25519_input::signature, &ed25519_input::public_key}) {
-      const auto good = known_input();
-      for (size_t size : {size_t{0}, (good.*member).size() - 1, (good.*member).size() + 1}) {
+   const auto good = known_input();
+   for (const auto& [member, what] : {std::pair{&ed25519_input::signature, "signature"},
+                                      std::pair{&ed25519_input::public_key, "public key"}}) {
+      const size_t exact = (good.*member).size();
+      for (size_t size : {size_t{0}, exact - 1, exact + 1}) {
          auto bad = good;
          (bad.*member).resize(size);
-         verify(bad, verification_failure);
+         BOOST_CHECK_EXCEPTION(verify(bad, verification_failure), wasm_execution_error,
+                               fc_exception_message_contains(
+                                  fmt::format("ed25519_verify: {} must be {} bytes, got {}", what, exact, size)));
       }
    }
 }
 
-/// Correctly signed messages isolate both sides of the host's consensus size limit.
+/// Correctly signed messages isolate both sides of the host's consensus size limit: one past it aborts.
 BOOST_FIXTURE_TEST_CASE(message_size_limit, ed25519_tester) {
    for (auto size : {maximum_message_size - 1, maximum_message_size, maximum_message_size + 1}) {
       bytes message(size, '\0');
       message.back() = 1;
       const auto entry = signed_input(message);
-      const auto expected = size <= maximum_message_size ? verification_success : verification_failure;
-      verify(entry, expected);
-      batch({known_input(), entry}, expected);
+      if (size <= maximum_message_size) {
+         verify(entry, verification_success);
+         batch({known_input(), entry}, verification_success);
+         continue;
+      }
+      const std::string too_long =
+         fmt::format("ed25519_verify: message must be at most {} bytes, got {}", maximum_message_size, size);
+      BOOST_CHECK_EXCEPTION(verify(entry, verification_failure), wasm_execution_error,
+                            fc_exception_message_contains(too_long));
+      BOOST_CHECK_EXCEPTION(batch({known_input(), entry}, verification_failure), wasm_execution_error,
+                            fc_exception_message_contains(too_long));
    }
 }
 

@@ -96,7 +96,16 @@
       ],
       "expected": {
         "exit-code": 255,
-        "stderr": "sysio::print: the argument is neither a print_fmt argument"
+        "stderr": "no matching function for call to 'print'"
+      }
+    },
+    {
+      "compile_flags": [
+        "-DCASE=12"
+      ],
+      "expected": {
+        "exit-code": 255,
+        "stderr": "sysio::print: the argument is not a print_fmt argument"
       }
     }
   ]

@@ -195,9 +195,9 @@ namespace sysio {
     *  @ingroup action
     *  @param msg - a pointer where up to length bytes of the current action data will be copied
     *  @param len - len of the current action data to be copied, 0 to report required size
-    *  @return the number of bytes copied to msg, or number of bytes that can be copied if len==0 passed
+    *  @return the full size of the action data, which is more than the bytes copied to msg if len is smaller
     *  @pre `msg` is a valid pointer to a range of memory at least `len` bytes long
-    *  @post `msg` is filled with packed action data
+    *  @post `msg` holds the first `len` bytes of the packed action data, or all of it if that is smaller
     */
    inline uint32_t read_action_data( void* msg, uint32_t len ) {
      return internal_use_do_not_use::read_action_data(msg, len);

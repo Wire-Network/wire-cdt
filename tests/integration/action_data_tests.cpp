@@ -82,6 +82,9 @@ BOOST_FIXTURE_TEST_CASE(generated_dispatcher_checks_action_data, tester) try {
    check_trailing_bytes_rejected([&] { return push("args"_n, packed(1, "alice"_n, uint64_t{42})); });
    check_trailing_bytes_rejected([&] { return push("args"_n, packed(large_tail_size, "alice"_n, uint64_t{42})); });
 
+   // The action reads its own data into a shorter buffer and checks the size returned and the bytes copied.
+   push("shortread"_n, packed(0, "alice"_n, uint64_t{42}));
+
    push("noargs"_n, {});
    check_trailing_bytes_rejected([&] { return push("noargs"_n, packed(1)); });
 

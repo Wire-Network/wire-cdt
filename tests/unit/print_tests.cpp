@@ -89,6 +89,18 @@ namespace {
    };
 }
 
+namespace printable {
+   /// A type that prints only through a free function in its namespace.
+   struct free_printer { int value; };
+   inline void print( const free_printer& p ) { sysio::print_fmt( "<free {}>", p.value ); }
+
+   /// A type with both: a const value prints through the function, any other through the member.
+   struct both_printer {
+      void print() const { sysio::print_fmt( "<member>" ); }
+   };
+   inline void print( const both_printer& ) { sysio::print_fmt( "<free>" ); }
+}
+
 // The bytes every tag packs to: the tag byte, then the value, little-endian.
 SYSIO_TEST_BEGIN(pack_layout_test)
    CHECK_EQUAL( packed( int64_t{ -2 } ), tag( print_arg_tag::i64 ) + bytes( { 0xfe, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff } ) )
@@ -104,9 +116,12 @@ SYSIO_TEST_BEGIN(pack_layout_test)
                 tag( print_arg_tag::u128 ) + bytes( { 4, 3, 0, 0, 0, 0, 0, 0, 2, 1, 0, 0, 0, 0, 0, 0 } ) )
    CHECK_EQUAL( packed( 1.0f ), tag( print_arg_tag::f32 ) + bytes( { 0, 0, 0x80, 0x3f } ) )
    CHECK_EQUAL( packed( 1.0 ), tag( print_arg_tag::f64 ) + bytes( { 0, 0, 0, 0, 0, 0, 0xf0, 0x3f } ) )
-   // f128 is always 16 bytes; a native build packs its own long double (decoded in native_format_test).
-   CHECK_EQUAL( packed( 1.5L ).size(), 17u )
-   CHECK_EQUAL( packed( 1.5L ).substr( 0, 1 ), tag( print_arg_tag::f128 ) )
+   // long double packs as binary128 where the target's is that, and as a double elsewhere: what the chain decodes.
+   if constexpr ( sysio::print_detail::long_double_is_binary128 ) {
+      CHECK_EQUAL( packed( 1.5L ), tag( print_arg_tag::f128 ) + std::string( 13, '\0' ) + bytes( { 0x80, 0xff, 0x3f } ) )
+   } else {
+      CHECK_EQUAL( packed( 1.5L ), tag( print_arg_tag::f64 ) + bytes( { 0, 0, 0, 0, 0, 0, 0xf8, 0x3f } ) )
+   }
    CHECK_EQUAL( packed( true ), tag( print_arg_tag::boolean ) + bytes( { 1 } ) )
    CHECK_EQUAL( packed( false ), tag( print_arg_tag::boolean ) + bytes( { 0 } ) )
    CHECK_EQUAL( packed( 'x' ), tag( print_arg_tag::character ) + "x" )
@@ -233,6 +248,23 @@ SYSIO_TEST_BEGIN(print_value_test)
    CHECK_PRINT("00ff10", [](){ const uint8_t b[] = { 0, 0xff, 0x10 }; sysio::printhex(b, sizeof(b)); });
 SYSIO_TEST_END
 
+// print with a type that prints itself, and with bit-fields, which cannot bind to a reference.
+SYSIO_TEST_BEGIN(print_overload_test)
+   const printable::free_printer fixed{ 7 };
+   printable::free_printer       changing{ 8 };
+   const printable::both_printer fixed_both{};
+   printable::both_printer       changing_both{};
+   CHECK_PRINT( "fee=<free 7>", [&](){ sysio::print( "fee=", fixed ); } );
+   CHECK_PRINT( "<free 8>!<free 9>", [&](){ sysio::print( changing, '!', printable::free_printer{ 9 } ); } );
+   CHECK_PRINT( "a<member>b", [&](){ sysio::print( 'a', member_printer{}, 'b' ); } );
+   CHECK_PRINT( "a<free>", [&](){ sysio::print( 'a', fixed_both ); } );
+   CHECK_PRINT( "a<member>", [&](){ sysio::print( 'a', changing_both ); } );
+   struct { unsigned state : 3; int delta : 5; bool set : 1; } flags{ 5, -3, true };
+   CHECK_PRINT( "5", [&](){ sysio::print( flags.state ); } );
+   CHECK_PRINT( "-3", [&](){ sysio::print( flags.delta ); } );
+   CHECK_PRINT( "true", [&](){ sysio::print( flags.set ); } );
+SYSIO_TEST_END
+
 // The print() members of the CDT types.
 SYSIO_TEST_BEGIN(print_member_test)
    CHECK_PRINT( "alice", [](){ sysio::name( "alice" ).print(); } );
@@ -261,6 +293,24 @@ SYSIO_TEST_BEGIN(libc_stdio_test)
 #endif
 SYSIO_TEST_END
 
+// Text is measured the way the chain's fmt measures it: precision and width count display columns, so no character is
+// cut in half, and a wide character takes two.
+SYSIO_TEST_BEGIN(native_utf8_test)
+   CHECK_EQUAL( formatted( "{:.1}", "\u00e9clair" ), "\u00e9" )
+   CHECK_EQUAL( formatted( "{:.3}|", "\u00e9clair" ), "\u00e9cl|" )
+   CHECK_EQUAL( formatted( "[{:>4}]", "\u00e9" ), "[   \u00e9]" )
+   CHECK_EQUAL( formatted( "[{:<4}]", "\u6f22" ), "[\u6f22  ]" )
+   CHECK_EQUAL( formatted( "[{:.3}]", "\u6f22\u5b57" ), "[\u6f22]" )
+   CHECK_EQUAL( formatted( "[{:^5.1}]", "\u6f22" ), "[     ]" )
+   CHECK_EQUAL( formatted( "{:\u00e9>3}", 7 ), "\u00e9\u00e97" )
+   CHECK_EQUAL( formatted( "{:\u6f22^4}", "ab" ), "\u6f22ab\u6f22" )
+   CHECK_EQUAL( formatted( "{:.2}|", "\xffz!" ), "\xffz|" ) // a byte that is not UTF-8 counts as one column
+   CHECK_EQUAL( formatted( "{:?}", "\u00e9\x01\xff" ), "\"\u00e9\\x01\\xff\"" )
+   CHECK_EQUAL( formatted( "[{:5?}]", 'a' ), "['a'    ]" ) // a char counts as one column even when quoted
+   CHECK_EQUAL( sysio::cdt::format_print_fmt( "{:\xff<3}", packed( 1 ) ),
+                "<print_fmt error: invalid UTF-8 in format spec>" )
+SYSIO_TEST_END
+
 // The native tester's formatting of the packed arguments.
 SYSIO_TEST_BEGIN(native_format_test)
    CHECK_EQUAL( formatted( "{} {} {}", 1, "two", sysio::name( "three" ) ), "1 two three" )
@@ -279,6 +329,10 @@ SYSIO_TEST_BEGIN(native_format_test)
    CHECK_EQUAL( formatted( "{} {:F}", std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity() ),
                 "inf -INF" )
    CHECK_EQUAL( formatted( "{}", 1.5L ), "1.5" )
+   // An f128 argument is binary128 on every target: 1.5, then -2.
+   CHECK_EQUAL( sysio::cdt::format_print_fmt( "{} {}",
+                   tag( print_arg_tag::f128 ) + std::string( 13, '\0' ) + bytes( { 0x80, 0xff, 0x3f } ) +
+                   tag( print_arg_tag::f128 ) + std::string( 14, '\0' ) + bytes( { 0x00, 0xc0 } ) ), "1.5 -2" )
    CHECK_EQUAL( formatted( "{:.2} {:?} {:?}", "hello", "a\"b\n", 'q' ), "he \"a\\\"b\\n\" 'q'" )
    CHECK_EQUAL( formatted( "{} {:d} {:>5}", true, false, true ), "true 0  true" )
    CHECK_EQUAL( formatted( "{:{}}|{:.{}f}", 7, 4, 1.25, 1 ), "   7|1.2" )
@@ -302,6 +356,16 @@ SYSIO_TEST_END
 // Malformed packed arguments, which only a hand-built call can produce.
 SYSIO_TEST_BEGIN(native_bad_args_test)
    using sysio::cdt::format_print_fmt;
+   // A dynamic width or precision is an integer of up to 64 bits, as on the chain.
+   const std::string_view bad_count = "<print_fmt error: width or precision is not an integer of up to 64 bits>";
+   CHECK_EQUAL( sysio::cdt::format_print_fmt( "{:.2}", packed( true ) ),
+                "<print_fmt error: precision not allowed for bool>" )
+   CHECK_EQUAL( formatted( "{:{}}", 7, 3 ), "  7" )
+   CHECK_EQUAL( formatted( "{:.{}}", "abc", 2u ), "ab" )
+   CHECK_EQUAL( formatted( "{:{}}", 7, static_cast<__int128>( 3 ) ), bad_count )
+   CHECK_EQUAL( formatted( "{:{}}", 7, static_cast<unsigned __int128>( 3 ) ), bad_count )
+   CHECK_EQUAL( formatted( "{:.{}}", "abc", static_cast<__int128>( 2 ) ), bad_count )
+   CHECK_EQUAL( formatted( "{:.{}}", "abc", static_cast<unsigned __int128>( 2 ) ), bad_count )
    CHECK_EQUAL( format_print_fmt( "{}", bytes( { 12 } ) ), "<print_fmt error: unknown argument tag>" )
    CHECK_EQUAL( format_print_fmt( "{}", tag( print_arg_tag::u64 ) + bytes( { 1, 2 } ) ),
                 "<print_fmt error: truncated arguments>" )
@@ -364,7 +428,9 @@ int main(int argc, char** argv) {
    SYSIO_TEST(print_fmt_call_test);
    SYSIO_TEST(print_call_test);
    SYSIO_TEST(print_value_test);
+   SYSIO_TEST(print_overload_test);
    SYSIO_TEST(print_member_test);
+   SYSIO_TEST(native_utf8_test);
    SYSIO_TEST(libc_stdio_test);
    SYSIO_TEST(native_format_test);
    SYSIO_TEST(native_bad_args_test);

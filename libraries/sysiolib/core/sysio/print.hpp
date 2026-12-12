@@ -7,7 +7,13 @@
 #include "check.hpp"
 #include "varint.hpp"
 
-#include "fmt/base.h" // vendored beside this header, see fmt/README.md; quotes keep any other fmt from shadowing it
+// Vendored beside this header, see fmt/README.md; quotes keep any other fmt from shadowing it. It is only a
+// compile-time checker, so a contract that uses its own fmt as header-only must not make it include fmt's formatting
+// code, which the CDT does not ship.
+#pragma push_macro("FMT_HEADER_ONLY")
+#undef FMT_HEADER_ONLY
+#include "fmt/base.h"
+#pragma pop_macro("FMT_HEADER_ONLY")
 
 #include <concepts>
 #include <cstddef>
@@ -57,9 +63,10 @@ namespace sysio {
     *
     *  @section override Printing your own types
     *
-    *  There are two ways to make a type printable:
+    *  There are three ways to make a type printable:
     *  1. implement `T::print()const`; `print(t)` calls it. It does not make `T` a `print_fmt` argument.
-    *  2. make it a `print_fmt` argument that prints through a string: specialize `sysio::print_arg_traits<T>` with
+    *  2. implement `void print(const T&)` in `T`'s namespace; `print` with more than one argument calls it.
+    *  3. make it a `print_fmt` argument that prints through a string: specialize `sysio::print_arg_traits<T>` with
     *     `static std::string convert(const T&)` and specialize `fmt::formatter<T>` as `sysio::print_string_formatter`,
     *     the way `<sysio/asset.hpp>` does for `sysio::asset`.
     */
@@ -77,7 +84,7 @@ namespace sysio {
       u128      = 3,  ///< 16 bytes, little-endian
       f32       = 4,  ///< 4 bytes, IEEE-754 bits, little-endian
       f64       = 5,  ///< 8 bytes, IEEE-754 bits, little-endian
-      f128      = 6,  ///< 16 bytes, the target's `long double` bits (wasm: IEEE-754 binary128), little-endian
+      f128      = 6,  ///< 16 bytes, IEEE-754 binary128 bits, little-endian
       boolean   = 7,  ///< 1 byte, 0 or 1
       character = 8,  ///< 1 byte
       string    = 9,  ///< varuint32 length, then the bytes
@@ -130,8 +137,13 @@ namespace sysio {
       /// Size of a packed tag.
       inline constexpr uint32_t tag_size = 1;
 
-      /// Size of a packed `f128` value: wasm's `long double` is IEEE-754 binary128.
+      /// Size of a packed `f128` value.
       inline constexpr uint32_t f128_size = 16;
+
+      /// Whether `long double` is IEEE-754 binary128, the form the `f128` tag carries. It is on wasm. On a native
+      /// target it depends on the architecture.
+      inline constexpr bool long_double_is_binary128 =
+         std::numeric_limits<long double>::is_iec559 && std::numeric_limits<long double>::digits == 113;
 
       /// Bits in a byte.
       inline constexpr uint32_t bits_per_byte = 8;
@@ -183,9 +195,13 @@ namespace sysio {
          return uint64_t{ detail::varint::unsigned_int_size( size ) } + size;
       }
 
-      /// Narrows a host-side size to the wire's 32 bits. Only a native build can hold more, and it aborts then.
-      inline uint32_t to_wire_size( std::size_t size ) {
-         sysio::check( size <= std::numeric_limits<uint32_t>::max(), "print_fmt: argument is larger than 4 GiB" );
+      /// Whether a size fits the wire's 32 bits. It takes 64 bits on every target: `std::size_t` is 32 bits on wasm,
+      /// and the arguments of one call can add up to more, such as one large string passed many times.
+      constexpr bool fits_wire_size( uint64_t size ) { return size <= std::numeric_limits<uint32_t>::max(); }
+
+      /// Narrows a size to the wire's 32 bits, or aborts.
+      inline uint32_t to_wire_size( uint64_t size ) {
+         sysio::check( fits_wire_size( size ), "print_fmt: arguments are larger than 4 GiB" );
          return static_cast<uint32_t>( size );
       }
 
@@ -370,17 +386,21 @@ namespace sysio {
       }
    };
 
-   /// `long double` packs as `f128`: its bytes, zero-padded to 16 where the target's `long double` is smaller.
-   /// On wasm that is IEEE-754 binary128. A native build packs its own `long double`, which its tester decodes.
+   /// `long double` packs as `f128` where it is IEEE-754 binary128, as on wasm. A native target with another format
+   /// packs it as a `double`, which is what the chain prints an `f128` as.
    template <>
    struct print_arg_traits<long double> {
-      static_assert( sizeof(long double) <= print_detail::f128_size );
-      static constexpr print_arg_tag tag        = print_arg_tag::f128;
-      static constexpr uint32_t      fixed_size = print_detail::f128_size;
+      static constexpr bool          binary128  = print_detail::long_double_is_binary128;
+      static constexpr print_arg_tag tag        = binary128 ? print_arg_tag::f128 : print_arg_tag::f64;
+      static constexpr uint32_t      fixed_size = binary128 ? print_detail::f128_size : sizeof(uint64_t);
       static char* pack( char* out, long double value ) {
-         std::memcpy( out, &value, sizeof(value) );
-         std::memset( out + sizeof(value), 0, print_detail::f128_size - sizeof(value) );
-         return out + print_detail::f128_size;
+         if constexpr ( binary128 ) {
+            static_assert( !binary128 || sizeof(value) == print_detail::f128_size );
+            std::memcpy( out, &value, sizeof(value) );
+            return out + sizeof(value);
+         } else {
+            return print_arg_traits<double>::pack( out, static_cast<double>( value ) );
+         }
       }
    };
 
@@ -505,17 +525,54 @@ namespace sysio {
    }
 
    namespace print_detail {
-      /// Prints one argument of a `print` call that mixes in a type with a `print()` member.
+      /// A scalar `print` takes by value. A bit-field cannot bind to a reference.
+      template <typename T>
+      concept scalar_arg = print_arg<T> && ( std::is_arithmetic_v<T> || std::is_same_v<T, __int128> ||
+                                             std::is_same_v<T, unsigned __int128> );
+
+      /// A type that prints itself through a `print()` member.
+      template <typename T>
+      concept member_print = requires( T&& value ) { value.print(); };
+   } // namespace print_detail
+
+   /// Prints a scalar, which may be a bit-field.
+   template <print_detail::scalar_arg T>
+   inline void print( T value ) {
+      sysio::print_fmt( "{}", value );
+   }
+
+   /// Prints one value that is not a scalar: a `print_fmt` argument, or a type with a `print()` member.
+   template <typename T>
+      requires ( !print_detail::scalar_arg<std::remove_cvref_t<T>> &&
+                 ( print_detail::print_arg<T> || print_detail::member_print<T> ) )
+   inline void print( T&& value ) {
+      if constexpr ( print_detail::print_arg<T> )
+         sysio::print_fmt( "{}", std::forward<T>( value ) );
+      else
+         value.print();
+   }
+
+   namespace print_detail {
+      /// A type with a `print(value)` function that argument-dependent lookup finds. The single-argument
+      /// `sysio::print` above never counts as one, because it takes only the types `print_one` handles first.
+      template <typename T>
+      concept free_print = !print_arg<T> && requires( T&& value ) { print( std::forward<T>( value ) ); };
+
+      /// Prints one argument of a `print` call in which not every argument is a `print_fmt` argument. With both a
+      /// member and a free function, a const value prints through the function and any other through the member.
       template <typename T>
       inline void print_one( T&& value ) {
+         constexpr bool is_const = std::is_const_v<std::remove_reference_t<T>>;
          if constexpr ( print_arg<T> )
             sysio::print_fmt( "{}", std::forward<T>( value ) );
-         else if constexpr ( requires { value.print(); } )
+         else if constexpr ( member_print<T> && !( is_const && free_print<T> ) )
             value.print();
+         else if constexpr ( free_print<T> )
+            print( std::forward<T>( value ) );
          else
             static_assert( dependent_false_v<T>,
-                           "sysio::print: the argument is neither a print_fmt argument (see sysio::print_fmt) nor "
-                           "a type with a print() member" );
+                           "sysio::print: the argument is not a print_fmt argument (see sysio::print_fmt), has no "
+                           "print() member, and its namespace has no print() function that takes it" );
       }
    } // namespace print_detail
 
@@ -524,11 +581,12 @@ namespace sysio {
     *
     *  When every argument is a `print_fmt` argument this is one `print_fmt` call with a `"{}{}..."` format string
     *  built at compile time. Otherwise each argument prints on its own: a `print_fmt` argument through `print_fmt`,
-    *  any other type through its `print()` member.
+    *  any other type through its `print()` member or the `print(value)` function in its namespace.
     *
     *  @ingroup console
-    *  @param arg - the first value to print
-    *  @param args - the other values to print
+    *  @param first - the first value to print
+    *  @param second - the second value to print
+    *  @param rest - the other values to print
     *
     *  Example:
     *
@@ -540,16 +598,18 @@ namespace sysio {
     *  // Output: Hello World!100000000000000000087654323456abcde
     *  @endcode
     */
-   template <typename Arg, typename... Args>
-   inline void print( Arg&& arg, Args&&... args ) {
-      static_assert( 1 + sizeof...(Args) <= print_detail::max_args,
+   template <typename First, typename Second, typename... Rest>
+   inline void print( First&& first, Second&& second, Rest&&... rest ) {
+      static_assert( 2 + sizeof...(Rest) <= print_detail::max_args,
                      "sysio::print: the host formats at most 128 arguments in one call" );
-      if constexpr ( print_detail::print_arg<Arg> && ( print_detail::print_arg<Args> && ... ) ) {
-         sysio::print_fmt( print_detail::concat_format_v<1 + sizeof...(Args)>.str, std::forward<Arg>( arg ),
-                           std::forward<Args>( args )... );
+      if constexpr ( print_detail::print_arg<First> && print_detail::print_arg<Second> &&
+                     ( print_detail::print_arg<Rest> && ... ) ) {
+         sysio::print_fmt( print_detail::concat_format_v<2 + sizeof...(Rest)>.str, std::forward<First>( first ),
+                           std::forward<Second>( second ), std::forward<Rest>( rest )... );
       } else {
-         print_detail::print_one( std::forward<Arg>( arg ) );
-         ( print_detail::print_one( std::forward<Args>( args ) ), ... );
+         print_detail::print_one( std::forward<First>( first ) );
+         print_detail::print_one( std::forward<Second>( second ) );
+         ( print_detail::print_one( std::forward<Rest>( rest ) ), ... );
       }
    }
 

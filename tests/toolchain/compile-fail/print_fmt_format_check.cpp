@@ -35,5 +35,7 @@ extern "C" void apply(uint64_t a, uint64_t, uint64_t) {
    sysio::print_fmt("{}", &a);                     // a pointer that is not a string
 #elif CASE == 11
    sysio::print(opaque{});                         // neither a print_fmt argument nor a print() member
+#elif CASE == 12
+   sysio::print("value ", opaque{});               // nor a print() function in its namespace
 #endif
 }

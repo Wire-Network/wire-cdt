@@ -46,11 +46,37 @@ echo "=== Host Import Tests ==="
 # --- the allow-list ---
 IMPORTS_FILE="${BUILD_DIR}/cdt.imports"
 check_no_removed "cdt.imports lists none of the removed host functions" < "$IMPORTS_FILE"
-if grep -qx "print_fmt" "$IMPORTS_FILE"; then pass "cdt.imports lists print_fmt"; else fail "cdt.imports lists print_fmt"; fi
+for name in print_fmt get_parameters_packed set_parameters_packed; do
+    if grep -qx "$name" "$IMPORTS_FILE"; then pass "cdt.imports lists $name"; else fail "cdt.imports lists $name"; fi
+done
 
-# --- a contract that prints every way the CDT can ---
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
+
+# --- calls declared without the CDT's import attribute link only through the allow-list ---
+cat > "${WORK}/plain.c" <<'EOF'
+#include <stdint.h>
+uint32_t get_parameters_packed( const char* ids, uint32_t ids_len, char* params, uint32_t params_len );
+void     set_parameters_packed( const char* params, uint32_t params_len );
+
+void apply( uint64_t receiver, uint64_t code, uint64_t action ) {
+   char buffer[64];
+   set_parameters_packed( buffer, get_parameters_packed( buffer, 1, buffer + 1, sizeof(buffer) - 1 ) );
+}
+EOF
+if ( cd "$WORK" && "${BIN}/cdt-cc" plain.c -o plain.wasm > plain.log 2>&1 ); then
+    PLAIN_IMPORTS="$(imports_of "${WORK}/plain.wasm")"
+    if grep -qx "get_parameters_packed" <<< "$PLAIN_IMPORTS" && grep -qx "set_parameters_packed" <<< "$PLAIN_IMPORTS"; then
+        pass "plain declarations of the parameter calls link as imports"
+    else
+        fail "plain declarations of the parameter calls link as imports (imports: $(echo $PLAIN_IMPORTS))"
+    fi
+else
+    fail "plain declarations of the parameter calls link as imports"
+    sed 's/^/      /' "${WORK}/plain.log"
+fi
+
+# --- a contract that prints every way the CDT can ---
 cat > "${WORK}/printer.cpp" <<'EOF'
 #include <sysio/sysio.hpp>
 #include <sysio/asset.hpp>

@@ -273,12 +273,14 @@ function(add_native_contract)
   # Force-include standard headers since CDT headers expect standard integer types
   # Match the WASM sysroot's 128-bit typedefs without macros that break brace
   # initialization and qualified type names in otherwise valid contract code.
+  # Redirect abort() to an action failure; it has to follow <cstdlib>.
   target_compile_options(${ARG_TARGET} PRIVATE
     -Wno-unknown-attributes
     -fPIC
     "SHELL:-include \"${CDT_ROOT}/include/sysiolib/core/sysio/native_types.hpp\""
     "SHELL:-include cstdint"
     "SHELL:-include cstdlib"
+    "SHELL:-include \"${CDT_ROOT}/include/sysiolib/core/sysio/native_abort.hpp\""
     "SHELL:-include cstring"
     "SHELL:-include memory"
   )

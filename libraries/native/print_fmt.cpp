@@ -3,6 +3,7 @@
 #include <sysio/name.hpp>
 #include <sysio/print.hpp>
 #include "native/sysio/crt.hpp"
+#include <softfloat.hpp>
 
 #include <array>
 #include <cstdint>
@@ -33,11 +34,86 @@ namespace {
       print_arg_tag::f32,     print_arg_tag::f64,    print_arg_tag::f128,      print_arg_tag::boolean,
       print_arg_tag::character, print_arg_tag::string, print_arg_tag::name,    print_arg_tag::bytes };
 
+   /// Whether a tag's value may be a dynamic width or precision, as on the chain: not a 128-bit integer.
+   constexpr bool is_width_tag( print_arg_tag tag ) {
+      return tag == print_arg_tag::i64 || tag == print_arg_tag::u64;
+   }
+
    constexpr char lower_hex_digits[] = "0123456789abcdef";
    constexpr char upper_hex_digits[] = "0123456789ABCDEF";
 
    /// Bits in a byte.
    constexpr uint32_t bits_per_byte = 8;
+
+   /// Stands for a byte that is not part of a valid UTF-8 character.
+   constexpr uint32_t invalid_code_point = ~uint32_t( 0 );
+
+   /// Bytes in the UTF-8 character a lead byte starts, or 0 if the byte cannot start one.
+   constexpr std::size_t utf8_length( char lead ) {
+      const uint8_t b = static_cast<uint8_t>( lead );
+      return b < 0x80 ? 1 : ( b >> 5 ) == 0b110 ? 2 : ( b >> 4 ) == 0b1110 ? 3 : ( b >> 3 ) == 0b11110 ? 4 : 0;
+   }
+
+   /// One decoded character and the bytes it takes.
+   struct code_point {
+      uint32_t    value;
+      std::size_t size;
+   };
+
+   /// Decodes the first character of `text`, which is not empty. Overlong forms, surrogates and values past U+10FFFF
+   /// are invalid, as in fmt; an invalid character takes one byte.
+   code_point decode_utf8( std::string_view text ) {
+      constexpr uint32_t continuation_bits = 6;
+      constexpr uint8_t  continuation_mask = 0x3f;
+      constexpr uint32_t lead_masks[]      = { 0, 0x7f, 0x1f, 0x0f, 0x07 };
+      constexpr uint32_t smallest[]        = { 0, 0, 0x80, 0x800, 0x10000 };  ///< by length, to refuse overlong forms
+      const code_point   invalid{ invalid_code_point, 1 };
+      const std::size_t  size = utf8_length( text[0] );
+      if ( size == 0 || size > text.size() )
+         return invalid;
+      uint32_t value = static_cast<uint8_t>( text[0] ) & lead_masks[size];
+      for ( std::size_t i = 1; i < size; ++i ) {
+         const uint8_t b = static_cast<uint8_t>( text[i] );
+         if ( ( b >> continuation_bits ) != 0b10 )
+            return invalid;
+         value = ( value << continuation_bits ) | ( b & continuation_mask );
+      }
+      const bool surrogate = value >= 0xd800 && value <= 0xdfff;
+      if ( value < smallest[size] || surrogate || value > 0x10ffff )
+         return invalid;
+      return { value, size };
+   }
+
+   /// Columns a character takes: 2 for the wide East Asian and emoji ranges of fmt's display_width_of, else 1.
+   std::size_t display_width( uint32_t c ) {
+      struct range { uint32_t first, last; };
+      constexpr range wide[] = { { 0x1100, 0x115f },   { 0x2329, 0x232a },   { 0x2e80, 0x303e },   { 0x3040, 0xa4cf },
+                                 { 0xac00, 0xd7a3 },   { 0xf900, 0xfaff },   { 0xfe10, 0xfe19 },   { 0xfe30, 0xfe6f },
+                                 { 0xff00, 0xff60 },   { 0xffe0, 0xffe6 },   { 0x20000, 0x2fffd }, { 0x30000, 0x3fffd },
+                                 { 0x1f300, 0x1f64f }, { 0x1f900, 0x1f9ff } };
+      for ( const range& r : wide )
+         if ( c >= r.first && c <= r.last )
+            return 2;
+      return 1;
+   }
+
+   /// Whether `?` escapes a character. fmt also escapes the unprintable characters above U+00FF; the tester prints
+   /// those as they are.
+   constexpr bool needs_escape( uint32_t c ) {
+      return c < 0x20 || c == '"' || c == '\\' || ( c >= 0x7f && c <= 0xa0 ) || c == 0xad || c == invalid_code_point;
+   }
+
+   /// The escape sequence of a character that takes `bytes`.
+   std::string escaped( uint32_t c, std::string_view bytes ) {
+      switch ( c ) {
+         case '\t': return "\\t";
+         case '\n': return "\\n";
+         case '\r': return "\\r";
+         case '"': case '\'': case '\\': return std::string( "\\" ) + static_cast<char>( c );
+      }
+      const uint32_t value = c == invalid_code_point ? static_cast<uint8_t>( bytes[0] ) : c;
+      return std::string( "\\x" ) + lower_hex_digits[value >> 4] + lower_hex_digits[value & 0x0f];
+   }
 
    /// The 128-bit value of two little-endian words.
    unsigned __int128 read_u128( uint64_t lo, uint64_t hi ) {
@@ -228,13 +304,14 @@ namespace {
                break;
             }
             case print_arg_tag::f128: {
-               // Packed by this native build: its own long double, zero-padded to 16 bytes.
+               // Like the chain, print the binary128 value as a double.
                std::string_view bytes;
                ok = in.read_bytes( sysio::print_detail::f128_size, bytes );
                if ( ok ) {
-                  long double v = 0;
+                  float128_t v;
+                  static_assert( sizeof(v) == sysio::print_detail::f128_size );
                   std::memcpy( &v, bytes.data(), sizeof(v) );
-                  a.f64 = static_cast<double>( v );
+                  a.f64 = from_softfloat64( f128_to_f64( v ) );
                }
                break;
             }
@@ -501,7 +578,7 @@ namespace {
 
    /// A parsed replacement-field spec.
    struct format_spec {
-      char fill      = ' ';
+      std::string_view fill = " "; ///< one UTF-8 character
       char align     = 0; ///< '<', '>', '^', or 0 for the default
       char sign      = 0; ///< '+', '-', ' ', or 0
       bool alt       = false;
@@ -621,8 +698,8 @@ namespace {
             const arg* a = next_arg( id );
             if ( a == nullptr )
                return false;
-            if ( a->kind() != arg_kind::integer )
-               return fail( "width or precision is not an integer" );
+            if ( !is_width_tag( a->tag ) )
+               return fail( "width or precision is not an integer of up to 64 bits" );
             if ( a->negative )
                return fail( "negative width or precision" );
             if ( a->magnitude() > max_width_precision )
@@ -643,10 +720,16 @@ namespace {
 
       bool parse_spec( std::size_t& i, format_spec& spec ) {
          auto is_align = []( char c ) { return c == '<' || c == '>' || c == '^'; };
-         if ( i + 1 < fmt.size() && is_align( fmt[i + 1] ) && fmt[i] != '{' && fmt[i] != '}' ) {
-            spec.fill  = fmt[i];
-            spec.align = fmt[i + 1];
-            i += 2;
+         std::size_t fill_size = 0;
+         if ( i < fmt.size() && fmt[i] != '{' && fmt[i] != '}' ) {
+            fill_size = utf8_length( fmt[i] );
+            if ( fill_size == 0 )
+               return fail( "invalid UTF-8 in format spec" );
+         }
+         if ( fill_size != 0 && i + fill_size < fmt.size() && is_align( fmt[i + fill_size] ) ) {
+            spec.fill  = fmt.substr( i, fill_size );
+            spec.align = fmt[i + fill_size];
+            i += fill_size + 1;
          } else if ( i < fmt.size() && is_align( fmt[i] ) ) {
             spec.align = fmt[i++];
          }
@@ -716,6 +799,8 @@ namespace {
                   return format_integer( false, a.boolean ? 1 : 0, spec );
                if ( spec.type != 0 && spec.type != 's' )
                   return fail( "invalid format specifier for bool" );
+               if ( spec.precision >= 0 )
+                  return fail( "precision not allowed for bool" );
                return format_string( a.boolean ? "true" : "false", spec, false );
             case arg_kind::character:
                if ( is_integer_type( spec.type ) && spec.type != 'c' )
@@ -724,7 +809,7 @@ namespace {
                   return fail( "invalid format specifier for char" );
                if ( spec.precision >= 0 )
                   return fail( "precision not allowed for char" );
-               return format_string( std::string_view( &a.character, 1 ), spec, spec.type == '?', '\'' );
+               return format_character( a.character, spec );
             case arg_kind::string:
                if ( spec.type != 0 && spec.type != 's' && spec.type != '?' )
                   return fail( "invalid format specifier for string" );
@@ -733,22 +818,33 @@ namespace {
          return fail( "invalid argument" );
       }
 
-      /// Pads `body` (whose sign and prefix are its first `prefix_size` characters) to the spec's width.
-      bool pad( std::string body, std::size_t prefix_size, const format_spec& spec, char default_align, bool numeric ) {
+      /// Pads `body`, which takes `columns` of display width and whose sign and prefix are its first `prefix_size`
+      /// characters, to the spec's width. Each fill character counts as one column.
+      bool pad( std::string body, std::size_t columns, std::size_t prefix_size, const format_spec& spec,
+                char default_align, bool numeric ) {
          const std::size_t width = std::size_t( spec.width );
-         if ( body.size() >= width )
+         if ( columns >= width )
             return append( body );
-         const std::size_t padding = width - body.size();
+         const std::size_t padding = width - columns;
          if ( numeric && spec.zero && spec.align == 0 ) {
             body.insert( prefix_size, padding, '0' );
             return append( body );
          }
          const char  align  = spec.align != 0 ? spec.align : default_align;
          std::size_t before = align == '>' ? padding : align == '^' ? padding / 2 : 0;
-         std::string result( before, spec.fill );
+         std::string result;
+         for ( std::size_t n = 0; n < before; ++n )
+            result += spec.fill;
          result += body;
-         result.append( padding - before, spec.fill );
+         for ( std::size_t n = before; n < padding; ++n )
+            result += spec.fill;
          return append( result );
+      }
+
+      /// Pads a formatted number, which is ASCII, to the spec's width, right-aligned by default.
+      bool pad_number( std::string body, std::size_t prefix_size, const format_spec& spec ) {
+         const std::size_t columns = body.size();
+         return pad( std::move( body ), columns, prefix_size, spec, '>', true );
       }
 
       bool format_integer( bool negative, unsigned __int128 magnitude, const format_spec& spec ) {
@@ -784,7 +880,7 @@ namespace {
             head = std::string( 1, spec.sign );
          if ( spec.alt )
             head += prefix;
-         return pad( head + text, head.size(), spec, '>', true );
+         return pad_number( head + text, head.size(), spec );
       }
 
       template <typename Float>
@@ -804,7 +900,7 @@ namespace {
             format_spec no_zero = spec;
             no_zero.zero        = false;
             const char* text    = __builtin_isnan( value ) ? ( upper ? "NAN" : "nan" ) : ( upper ? "INF" : "inf" );
-            return pad( head + text, head.size(), no_zero, '>', true );
+            return pad_number( head + text, head.size(), no_zero );
          }
          const Float        magnitude = negative ? -value : value;
          const binary_float bin       = decompose( magnitude );
@@ -835,43 +931,61 @@ namespace {
             else
                body = fixed_notation( shortest, -1, spec.alt );
          }
-         return pad( head + body, head.size(), spec, '>', true );
+         return pad_number( head + body, head.size(), spec );
       }
 
-      bool format_string( std::string_view text, const format_spec& spec, bool debug, char quote = '"' ) {
+      /// Formats one byte. Like fmt, it counts as one column even when `?` quotes and escapes it.
+      bool format_character( char c, const format_spec& spec ) {
+         if ( spec.sign != 0 || spec.alt || spec.zero )
+            return fail( "sign, '#' and '0' not allowed for a char" );
+         std::string body( 1, c );
+         if ( spec.type == '?' ) {
+            const uint32_t value = static_cast<uint8_t>( c ) < 0x80 ? static_cast<uint8_t>( c ) : invalid_code_point;
+            if ( c == '\'' || ( c != '"' && needs_escape( value ) ) )
+               body = escaped( value, std::string_view( &c, 1 ) );
+            body = "'" + body + "'";
+         }
+         return pad( std::move( body ), 1, 0, spec, '<', false );
+      }
+
+      /// Formats text the way fmt does on the chain: the precision limits display columns rather than bytes, so a
+      /// character is never cut in half, and the width pads to display columns. `debug` (the `?` type) quotes and
+      /// escapes the text; its quotes and escapes count toward both.
+      bool format_string( std::string_view text, const format_spec& spec, bool debug ) {
          if ( spec.sign != 0 || spec.alt || spec.zero )
             return fail( "sign, '#' and '0' not allowed for a string" );
-         std::string body;
-         if ( debug ) {
-            body += quote;
-            for ( char c : text ) {
-               switch ( c ) {
-                  case '\t': body += "\\t"; break;
-                  case '\n': body += "\\n"; break;
-                  case '\r': body += "\\r"; break;
-                  case '\\': body += "\\\\"; break;
-                  default:
-                     if ( c == quote ) {
-                        body += '\\';
-                        body += c;
-                     } else if ( static_cast<uint8_t>( c ) < 0x20 || c == 0x7f ) {
-                        body += "\\u{";
-                        if ( static_cast<uint8_t>( c ) >> 4 )
-                           body += lower_hex_digits[static_cast<uint8_t>( c ) >> 4];
-                        body += lower_hex_digits[static_cast<uint8_t>( c ) & 0x0f];
-                        body += '}';
-                     } else {
-                        body += c;
-                     }
+         const std::size_t limit = spec.precision >= 0 ? std::size_t( spec.precision )
+                                                       : std::numeric_limits<std::size_t>::max();
+         const bool        fitted  = spec.precision >= 0 || spec.width != 0;
+         std::size_t       columns = debug && limit != 0 ? 1 : 0;
+         std::string       body( columns, '"' );
+         for ( std::size_t at = 0; at < text.size(); ) {
+            const code_point  c    = decode_utf8( text.substr( at ) );
+            const bool        last = at + c.size == text.size();
+            const bool        escape = debug && needs_escape( c.value );
+            const std::string out    = escape ? escaped( c.value, text.substr( at, c.size ) )
+                                              : std::string( text.substr( at, c.size ) );
+            const std::size_t width  = escape ? out.size() : display_width( c.value );
+            if ( columns + width > limit ) {
+               // fmt cuts an escape sequence, which is ASCII, at the limit.
+               if ( escape ) {
+                  body.append( out, 0, limit - columns );
+                  columns = limit;
                }
+               break;
             }
-            body += quote;
-         } else {
-            body.assign( text );
+            body += out;
+            columns += width;
+            at += c.size;
+            if ( debug && last && columns < limit ) {
+               body += '"';
+               ++columns;
+            }
          }
-         if ( spec.precision >= 0 && body.size() > std::size_t( spec.precision ) )
-            body.resize( spec.precision );
-         return pad( std::move( body ), 0, spec, '<', false );
+         // fmt closes the quotes of an empty string only when there is no width or precision to fit it to.
+         if ( debug && text.empty() && !fitted )
+            body += '"';
+         return pad( std::move( body ), columns, 0, spec, '<', false );
       }
 
       enum class indexing_mode { unset, automatic, manual };

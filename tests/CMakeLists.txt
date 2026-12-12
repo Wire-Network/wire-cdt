@@ -56,6 +56,26 @@ set_tests_properties(native_contract_types_tests PROPERTIES
    FIXTURES_REQUIRED native_contract_types
    LABELS toolchain_tests)
 
+add_test(NAME native_contract_module_setup
+   COMMAND ${CMAKE_COMMAND} -E rm -rf ${CMAKE_CURRENT_BINARY_DIR}/native_contract_module)
+set_tests_properties(native_contract_module_setup PROPERTIES
+   FIXTURES_SETUP native_contract_module
+   LABELS toolchain_tests)
+add_test(NAME native_contract_module_tests
+   COMMAND ${CMAKE_CTEST_COMMAND} --build-and-test
+      ${CMAKE_CURRENT_SOURCE_DIR}/native_contract_module
+      ${CMAKE_CURRENT_BINARY_DIR}/native_contract_module
+      --build-generator "${CMAKE_GENERATOR}"
+      --build-options
+         -Dcdt_DIR=${CMAKE_BINARY_DIR}/lib/cmake/cdt
+         -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}
+         -DCDT_CONTRACT_INCLUDE_PATH=${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/include
+      --test-command run_module ${CMAKE_CURRENT_BINARY_DIR}/native_contract_module/module_native.so
+)
+set_tests_properties(native_contract_module_tests PROPERTIES
+   FIXTURES_REQUIRED native_contract_module
+   LABELS toolchain_tests)
+
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/unit/version_tests.sh ${CMAKE_BINARY_DIR}/tests/unit/version_tests.sh COPYONLY)
 add_test(NAME version_tests COMMAND ${CMAKE_BINARY_DIR}/tests/unit/version_tests.sh "${VERSION_FULL}" WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 set_property(TEST version_tests PROPERTY LABELS unit_tests)

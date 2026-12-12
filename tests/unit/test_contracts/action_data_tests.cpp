@@ -5,6 +5,7 @@
 #include <sysio/sysio.hpp>
 #include <sysio/binary_extension.hpp>
 
+#include <cstring>
 #include <vector>
 
 using namespace sysio;
@@ -44,6 +45,23 @@ public:
    [[sysio::action]] void ignoredalias(name nm, ignored_bytes rest) {}
 
    [[sysio::action]] uint64_t retval(uint64_t value) { return value + 1; }
+
+   /// Reads its own action data into a buffer shorter than it: the call returns the full size and fills the buffer with
+   /// the first bytes, writing nothing past it.
+   [[sysio::action]] void shortread(name nm, uint64_t value) {
+      constexpr uint32_t full_size  = sizeof(name) + sizeof(uint64_t);
+      constexpr uint32_t short_size = 5;
+      constexpr char     untouched  = 0x5a;
+      char full[full_size];
+      check(sysio::read_action_data(full, full_size) == full_size, "a full read returns the size");
+      check(sysio::read_action_data(nullptr, 0) == full_size, "a size query returns the size");
+      char part[full_size];
+      std::memset(part, untouched, sizeof(part));
+      check(sysio::read_action_data(part, short_size) == full_size, "a short read returns the full size");
+      check(std::memcmp(part, full, short_size) == 0, "a short read copies the first bytes");
+      for (uint32_t i = short_size; i < full_size; ++i)
+         check(part[i] == untouched, "a short read writes nothing past the buffer");
+   }
 
    /// Notifies `to`, whose handler reads only the first argument.
    [[sysio::action]] void notify(name to, name nm, uint64_t value) { require_recipient(to); }

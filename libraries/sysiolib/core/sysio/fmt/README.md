@@ -12,7 +12,8 @@ formatting happens on the host (`print_fmt` intrinsic).
 
 It sits beside `sysio/print.hpp` and is staged with the sysiolib headers. `print.hpp` includes it with quotes, which
 search the including file's directory first, so an unpatched fmt elsewhere on a contract's include path (a host vcpkg
-tree, for example) cannot shadow it.
+tree, for example) cannot shadow it. It hides the contract's `FMT_HEADER_ONLY` from `base.h`, which would otherwise
+include `format.h`.
 
 ## Local patch
 

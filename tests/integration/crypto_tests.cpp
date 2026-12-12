@@ -113,14 +113,14 @@ BOOST_FIXTURE_TEST_CASE( bn128_mul_tests, crypto_primitives_tester ) try {
       ("expected_x", "2d66cdeca5e1715896a5a924c50a149be87ddd2347b862150fbb0fd7d0b1833c")
       ("expected_y", "11c76319ebefc5379f7aa6d85d40169a612597637242a4bbb39e5cd3b844becd"));
 
-   // scalar size < 256 bits, will throw
-   BOOST_CHECK_THROW(push_action("sysio"_n, "multest"_n, "test"_n, mvo()
+   // scalar size < 256 bits: the host aborts
+   BOOST_CHECK_EXCEPTION(push_action("sysio"_n, "multest"_n, "test"_n, mvo()
       ("g1_x", "007c43fcd125b2b13e2521e395a81727710a46b34fe279adbf1b94c72f7f9136")
       ("g1_y", "0db2f980370fb8962751c6ff064f4516a6a93d563388518bb77ab9a6b30755be")
       ("scalar", "03")
       ("expected_x", "00")
       ("expected_y", "00")),
-      sysio_assert_message_exception);
+      wasm_execution_error, fc_exception_message_contains("alt_bn128_mul: scalar must be 32 bytes, got 1"));
 } FC_LOG_AND_RETHROW()
 
 BOOST_FIXTURE_TEST_CASE( bn128_pair_tests, crypto_primitives_tester ) try {
