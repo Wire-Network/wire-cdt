@@ -1,4 +1,4 @@
-"""Check incremental ABI generation for explicit (WIRE-451) and source-adjacent (WIRE-453) Ricardian files."""
+"""Test Ricardian ABI rebuilds for cross-directory edits (WIRE-451) and source-adjacent files (WIRE-453)."""
 
 import json
 import shutil
@@ -16,9 +16,9 @@ def configure(source, build, cdt, include):
     ], check=True)
 
 
-def build_abi(build):
+def build_abi(build, abi_path="hello.abi"):
     subprocess.run(["cmake", "--build", build], check=True)
-    return (build / "hello.abi").read_bytes()
+    return (build / abi_path).read_bytes()
 
 
 def assert_clauses(abi, expected):
@@ -90,6 +90,25 @@ def main(cdt, repo, include):
         compare_with_clean(root / "clean-with-clause", ["Disclaimer"])
         clauses.unlink()
         compare_with_clean(root / "clean-without-clause", [])
+
+        parent = root / "parent"
+        shutil.copytree(repo / "tests/ricardian_incremental", parent)
+        shutil.copyfile(hello / "src/hello.cpp", parent / "contract/hello.cpp")
+        shutil.copytree(hello / "include", parent / "contract/include")
+        parent_clause = parent / "hello.clauses.md"
+        shutil.copyfile(fixture, parent_clause)
+        nested = root / "parent-incremental"
+        configure(parent, nested, cdt, include)
+        abi_path = "contract/hello.abi"
+        assert_clauses(build_abi(nested, abi_path), ["Disclaimer"])
+        parent_clause.write_text('<h1 class="clause">Disclaimer</h1>\n\nUpdated wording.\n')
+        edited = build_abi(nested, abi_path)
+        clean = root / "parent-clean"
+        configure(parent, clean, cdt, include)
+        if edited != build_abi(clean, abi_path):
+            raise AssertionError("Cross-directory edit produced a different ABI from a clean build")
+        if json.loads(edited)["ricardian_clauses"] != [{"id": "Disclaimer", "body": "Updated wording."}]:
+            raise AssertionError("Expected updated clause wording in the ABI")
 
 
 if __name__ == "__main__":

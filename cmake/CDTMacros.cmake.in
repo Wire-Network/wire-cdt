@@ -103,8 +103,25 @@ endmacro()
 # @param TARGET The contract target that generates the ABI
 # @param PREFIX The path pattern preceding .contracts.md or .clauses.md
 function(_cdt_track_ricardian_files TARGET PREFIX)
-  file(GLOB contracts CONFIGURE_DEPENDS "${PREFIX}.contracts.md" "${PREFIX}.clauses.md")
+  file(GLOB contracts LIST_DIRECTORIES false CONFIGURE_DEPENDS "${PREFIX}.contracts.md" "${PREFIX}.clauses.md")
   get_target_property(binary_dir ${TARGET} BINARY_DIR)
+  if(NOT CMAKE_CURRENT_BINARY_DIR STREQUAL binary_dir)
+    # Source properties are local to the directory that defines the contract.
+    # Include the registered inputs in the target's compile command so edits
+    # also rebuild sources added with target_sources() in that directory.
+    if(contracts)
+      set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${contracts})
+      set(inputs "")
+      foreach(contract IN LISTS contracts)
+        file(RELATIVE_PATH name "${CMAKE_SOURCE_DIR}" "${contract}")
+        file(SHA256 "${contract}" digest)
+        string(APPEND inputs "${name}:${digest}\n")
+      endforeach()
+      string(SHA256 signature "${inputs}")
+      target_compile_definitions(${TARGET} PRIVATE "CDT_RICARDIAN_INPUTS_${signature}")
+    endif()
+    return()
+  endif()
   set(manifest "${binary_dir}/CMakeFiles/${TARGET}.ricardian-files")
   get_property(tracking TARGET ${TARGET} PROPERTY CDT_RICARDIAN_FILES SET)
   if(NOT tracking)

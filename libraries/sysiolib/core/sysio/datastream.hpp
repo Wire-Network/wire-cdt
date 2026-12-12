@@ -443,7 +443,7 @@ inline datastream<Stream>& operator<<(datastream<Stream>& ds, const std::optiona
  *  Deserialize an optional from a stream
  *
  *  @param ds - The stream to read
- *  @param opt - The destination for deserialized value
+ *  @param opt - Receives the decoded value or is reset if the stream encodes absence
  *  @tparam Stream - Type of datastream buffer
  *  @return datastream<Stream>& - Reference to the datastream
  */
@@ -455,6 +455,8 @@ inline datastream<Stream>& operator>>(datastream<Stream>& ds, std::optional<T>& 
      T val;
      ds >> val;
      opt = val;
+  } else {
+     opt.reset();
   }
   return ds;
 }
