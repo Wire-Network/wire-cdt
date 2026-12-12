@@ -5,6 +5,7 @@
 
 #include <sysio/tester.hpp>
 #include <sysio/binary_extension.hpp>
+#include <sysio/datastream.hpp>
 #include <sysio/print.hpp>
 #include <cstring>
 
@@ -257,6 +258,23 @@ SYSIO_TEST_BEGIN(binary_extension_assignment_test)
 
 SYSIO_TEST_END
 
+/// An exhausted stream clears a previously decoded extension without consuming more bytes.
+SYSIO_TEST_BEGIN(binary_extension_decode_test)
+   constexpr uint64_t expected = 7;
+   const auto bytes = sysio::pack(expected);
+   sysio::datastream<const char*> ds(bytes.data(), bytes.size());
+   binary_extension<uint64_t> decoded;
+
+   ds >> decoded;
+   REQUIRE_EQUAL( decoded.has_value(), true )
+   CHECK_EQUAL( decoded.value(), expected )
+   CHECK_EQUAL( ds.tellp(), bytes.size() )
+
+   ds >> decoded;
+   CHECK_EQUAL( decoded.has_value(), false )
+   CHECK_EQUAL( ds.tellp(), bytes.size() )
+SYSIO_TEST_END
+
 int main(int argc, char* argv[]) {
    bool verbose = false;
    if( argc >= 2 && std::strcmp( argv[1], "-v" ) == 0 ) {
@@ -266,5 +284,6 @@ int main(int argc, char* argv[]) {
 
    SYSIO_TEST(binary_extension_test);
    SYSIO_TEST(binary_extension_assignment_test);
+   SYSIO_TEST(binary_extension_decode_test);
    return has_failed();
 }
