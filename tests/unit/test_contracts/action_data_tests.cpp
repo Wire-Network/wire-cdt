@@ -5,7 +5,10 @@
 #include <sysio/sysio.hpp>
 #include <sysio/binary_extension.hpp>
 
+#include <optional>
 #include <vector>
+
+#include "../../optional_datastream.hpp"
 
 using namespace sysio;
 
@@ -42,6 +45,21 @@ public:
 
    /// The same, naming the `ignore` parameter's type through an alias.
    [[sysio::action]] void ignoredalias(name nm, ignored_bytes rest) {}
+
+   /// Reads three optional bytes from action data into the same destination.
+   [[sysio::action]] void readoptional(ignore<std::optional<uint8_t>> first, ignore<std::optional<uint8_t>> second,
+                                       ignore<std::optional<uint8_t>> third) {
+      auto& ds = get_datastream();
+      std::optional<uint8_t> value;
+      constexpr auto unexpected_value = "incorrect decoded optional";
+      constexpr auto unexpected_position = "incorrect position after optional";
+      for (const auto& expected : optional_datastream::sequence) {
+         ds >> value;
+         check(value == expected.value, unexpected_value);
+         check(ds.tellp() == expected.end_position, unexpected_position);
+      }
+      check_action_data_consumed(ds);
+   }
 
    [[sysio::action]] uint64_t retval(uint64_t value) { return value + 1; }
 

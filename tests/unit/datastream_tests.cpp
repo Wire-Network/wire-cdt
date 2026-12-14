@@ -19,6 +19,8 @@
 #include <sysio/ignore.hpp>
 #include <sysio/symbol.hpp>
 
+#include "../optional_datastream.hpp"
+
 using std::array;
 using std::begin;
 using std::deque;
@@ -356,12 +358,15 @@ SYSIO_TEST_BEGIN(datastream_stream_test)
    // std::optional
    ds.seekp(0);
    fill(begin(datastream_buffer), end(datastream_buffer), 0);
-   static const optional<char> co{'c'};
-   optional<char> o{};
-   ds << co;
+   for (const auto& expected : optional_datastream::sequence)
+      ds << expected.value;
    ds.seekp(0);
-   ds >> o;
-   CHECK_EQUAL( co, o )
+   optional<uint8_t> decoded;
+   for (const auto& expected : optional_datastream::sequence) {
+      ds >> decoded;
+      CHECK_EQUAL( decoded, expected.value )
+      CHECK_EQUAL( ds.tellp(), expected.end_position )
+   }
 
    // ---------
    // std::pair

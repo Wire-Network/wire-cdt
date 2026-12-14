@@ -14,6 +14,8 @@
 
 #include <contracts.hpp>
 
+#include "../optional_datastream.hpp"
+
 #include <string>
 #include <vector>
 
@@ -97,6 +99,10 @@ BOOST_FIXTURE_TEST_CASE(generated_dispatcher_checks_action_data, tester) try {
    push("ignoredraw"_n, packed(large_tail_size, "alice"_n));
    push("ignoredref"_n, packed(large_tail_size, "alice"_n));
    push("ignoredalias"_n, packed(large_tail_size, "alice"_n));
+
+   // The contract reads present, absent, then present from the same action datastream.
+   const auto& [first, absent, last] = optional_datastream::sequence;
+   push("readoptional"_n, packed(0, first.value, absent.value, last.value));
 
    // A return value still reaches the trace.
    const auto trace = push("retval"_n, packed(0, uint64_t{41}));

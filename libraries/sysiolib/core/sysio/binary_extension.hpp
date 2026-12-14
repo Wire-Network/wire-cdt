@@ -216,7 +216,7 @@ namespace sysio {
     *  @ingroup binary_extension
     *  @brief Deserialize a binary_extension
     *  @param ds - The stream to read
-    *  @param opt - The destination for deserialized value
+    *  @param be - Receives the decoded value or is reset if the stream is exhausted
     *  @tparam DataStream - Type of datastream buffer
     *  @return DataStream& - Reference to the datastream
     */
@@ -226,6 +226,8 @@ namespace sysio {
         T val;
         ds >> val;
         be.emplace(val);
+     } else {
+        be.reset();
      }
      return ds;
    }
