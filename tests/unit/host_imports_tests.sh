@@ -26,9 +26,19 @@ readonly REMOVED=(publication_time transaction_size expiration tapos_block_num t
                   sysio_assert abort prints prints_l printi printui printi128 printui128 printsf printdf printqf
                   printn printhex)
 
-# Prints a wasm module's env import names, one per line.
+# Prints a wasm module's env import names, one per line. Fails if the module cannot be read.
 imports_of() {
     "${BIN}/sysio-wasm2wast" "$1" 2>/dev/null | sed -n 's/.*(import "env" "\([^"]*\)".*/\1/p'
+}
+
+# Fails `desc` if module `wasm` cannot be read or imports a removed name. Leaves its import names in IMPORTS.
+check_module() {
+    local desc="$1" wasm="$2"
+    if IMPORTS="$(imports_of "$wasm")"; then
+        check_no_removed "$desc" <<< "$IMPORTS"
+    else
+        fail "$desc (cannot read ${wasm})"
+    fi
 }
 
 # Fails `desc` if any removed name is among the import names on stdin.
@@ -108,11 +118,10 @@ class [[sysio::contract("printer")]] printer : public sysio::contract {
 EOF
 if ( cd "$WORK" && "${BIN}/cdt-cpp" -contract printer -abigen printer.cpp -o printer.wasm > build.log 2>&1 ); then
     pass "a contract using print_fmt, print, printf, puts, abort and a pure virtual call links"
-    PRINTER_IMPORTS="$(imports_of "${WORK}/printer.wasm")"
-    check_no_removed "it imports none of the removed host functions" <<< "$PRINTER_IMPORTS"
-    if grep -qx "print_fmt" <<< "$PRINTER_IMPORTS"; then pass "it imports print_fmt"; else fail "it imports print_fmt"; fi
+    check_module "it imports none of the removed host functions" "${WORK}/printer.wasm"
+    if grep -qx "print_fmt" <<< "$IMPORTS"; then pass "it imports print_fmt"; else fail "it imports print_fmt"; fi
     UNEXPECTED="$(grep -v -x -e print_fmt -e sysio_assert_message -e sysio_assert_code -e memcpy -e memmove \
-                         -e memset -e action_data_size -e read_action_data <<< "$PRINTER_IMPORTS" || true)"
+                         -e memset -e action_data_size -e read_action_data <<< "$IMPORTS" || true)"
     if [ -z "$UNEXPECTED" ]; then
         pass "its only console import is print_fmt"
     else
@@ -123,11 +132,19 @@ else
     sed 's/^/      /' "${WORK}/build.log"
 fi
 
+# --- a module that cannot be read fails the scan instead of looking like one without imports ---
+printf 'not a module' > "${WORK}/unreadable.wasm"
+if ( FAIL=0; check_module "unreadable" "${WORK}/unreadable.wasm" > /dev/null; [ "$FAIL" -eq 1 ] ); then
+    pass "an unreadable module fails the scan"
+else
+    fail "an unreadable module fails the scan"
+fi
+
 # --- every test contract the CDT builds ---
 scanned=0
 while IFS= read -r wasm; do
     scanned=$((scanned + 1))
-    check_no_removed "$(basename "$wasm") imports none of the removed host functions" < <(imports_of "$wasm")
+    check_module "$(basename "$wasm") imports none of the removed host functions" "$wasm"
 done < <(find "$CONTRACTS_DIR" -name '*.wasm' -type f | sort)
 if [ "$scanned" -gt 0 ]; then pass "scanned ${scanned} test contracts"; else fail "found test contracts to scan"; fi
 

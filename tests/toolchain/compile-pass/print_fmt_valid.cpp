@@ -1,6 +1,6 @@
 // The calls sysio::print_fmt and sysio::print must accept: every argument tag, the CDT types that print as names,
-// bytes or strings, the std::format spec forms, escaped braces, and fmt::runtime for a format checked only on the
-// chain. compile-fail/print_fmt_format_check.cpp holds the calls they must reject.
+// bytes or strings, the std::format spec forms, escaped braces, and a format known only at run
+// time. compile-fail/print_fmt_format_check.cpp holds the calls they must reject.
 #include <sysio/sysio.hpp>
 #include <sysio/asset.hpp>
 #include <sysio/fixed_bytes.hpp>
@@ -26,7 +26,7 @@ extern "C" void apply(uint64_t a, uint64_t b, uint64_t) {
                     sysio::extended_asset(sysio::asset(1, sysio::symbol("SYS", 4)), sysio::name{b}));
    sysio::print_fmt("{:L}", a);  // accepted; the chain ignores the locale flag
    sysio::print_fmt("plain {{braces}}");
-   sysio::print_fmt(fmt::runtime(s), a);
+   sysio::print_fmt(sysio::runtime_format(s), a);
    sysio::print("a=", a, " name=", sysio::name{b}, ' ', true);
    sysio::cout << "b=" << b;
 }

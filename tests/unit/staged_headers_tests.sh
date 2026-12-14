@@ -159,6 +159,12 @@ require_vendored_fmt() {   # $1=include root  $2=label suffix
             fail "vendored fmt ${f} is staged beside print.hpp$2" "missing ${dir}/${f}"
         fi
     done
+    # Its formatting code is the native library's own.
+    if [ -e "$1/sysio/native/fmt" ]; then
+        fail "the native library's fmt code is not staged$2" "found $1/sysio/native/fmt"
+    else
+        pass "the native library's fmt code is not staged$2"
+    fi
 }
 require_vendored_fmt "$INCLUDE_DIR" ""
 

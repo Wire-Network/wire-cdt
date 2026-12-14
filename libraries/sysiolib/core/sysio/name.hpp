@@ -201,7 +201,7 @@ namespace sysio {
 
       /**
        * Prints the name as its base32 encoded string. Defined after the `print_arg_traits<name>` and
-       * `fmt::formatter<name>` specializations it uses.
+       * `sysio_fmt::formatter<name>` specializations it uses.
        */
       void print()const;
 
@@ -233,7 +233,7 @@ namespace sysio {
 
 /// fmt's compile-time check for a `sysio::name`: the host prints it as a string.
 template <>
-struct fmt::formatter<sysio::name> : sysio::print_string_formatter {};
+struct sysio_fmt::formatter<sysio::name> : sysio::print_string_formatter {};
 
 inline void sysio::name::print()const {
    sysio::print_fmt( "{}", *this );

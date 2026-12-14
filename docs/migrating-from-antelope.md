@@ -789,7 +789,7 @@ sysio::print_fmt( "{:>12} {:#x} {:.3f}\n", "aligned", 255u, 3.14159 );
   other `fixed_bytes`, a `std::span` of bytes — printed as lowercase hex), and `asset`, `extended_asset`, `symbol`,
   `symbol_code` and `extended_symbol`, which print as their strings. Cast an enum to its underlying type.
 - The contract only packs the arguments; the node formats them, and only when its console output is on. A bad
-  format passed through `fmt::runtime` prints an error marker instead of failing the action.
+  format passed through `sysio::runtime_format` prints an error marker instead of failing the action.
 - `sysio::print( a, b, c )` still concatenates its arguments, in one `print_fmt` call when they are all
   `print_fmt` arguments. A type with a `print()` member still prints through it,
   and in a `print` with several arguments so does one with a `print(const T&)` function in its namespace.

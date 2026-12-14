@@ -560,8 +560,8 @@ namespace sysio {
 
 /// fmt's compile-time check for a `sysio::asset`: printed as a string.
 template <>
-struct fmt::formatter<sysio::asset> : sysio::print_string_formatter {};
+struct sysio_fmt::formatter<sysio::asset> : sysio::print_string_formatter {};
 
 /// fmt's compile-time check for a `sysio::extended_asset`: printed as a string.
 template <>
-struct fmt::formatter<sysio::extended_asset> : sysio::print_string_formatter {};
+struct sysio_fmt::formatter<sysio::extended_asset> : sysio::print_string_formatter {};

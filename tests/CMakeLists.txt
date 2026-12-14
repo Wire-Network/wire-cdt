@@ -70,7 +70,10 @@ add_test(NAME native_contract_module_tests
          -Dcdt_DIR=${CMAKE_BINARY_DIR}/lib/cmake/cdt
          -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}
          -DCDT_CONTRACT_INCLUDE_PATH=${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/include
-      --test-command run_module ${CMAKE_CURRENT_BINARY_DIR}/native_contract_module/module_native.so
+      --test-command run_module
+         ${CMAKE_CURRENT_BINARY_DIR}/native_contract_module/module_native.so
+         ${CMAKE_CURRENT_BINARY_DIR}/native_contract_module/own_fmt_first.so
+         ${CMAKE_CURRENT_BINARY_DIR}/native_contract_module/own_fmt_last.so
 )
 set_tests_properties(native_contract_module_tests PROPERTIES
    FIXTURES_REQUIRED native_contract_module

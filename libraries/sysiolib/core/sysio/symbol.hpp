@@ -499,12 +499,12 @@ namespace sysio {
 
 /// fmt's compile-time check for a `sysio::symbol_code`: printed as a string.
 template <>
-struct fmt::formatter<sysio::symbol_code> : sysio::print_string_formatter {};
+struct sysio_fmt::formatter<sysio::symbol_code> : sysio::print_string_formatter {};
 
 /// fmt's compile-time check for a `sysio::symbol`: printed as a string.
 template <>
-struct fmt::formatter<sysio::symbol> : sysio::print_string_formatter {};
+struct sysio_fmt::formatter<sysio::symbol> : sysio::print_string_formatter {};
 
 /// fmt's compile-time check for a `sysio::extended_symbol`: printed as a string.
 template <>
-struct fmt::formatter<sysio::extended_symbol> : sysio::print_string_formatter {};
+struct sysio_fmt::formatter<sysio::extended_symbol> : sysio::print_string_formatter {};

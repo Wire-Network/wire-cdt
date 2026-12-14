@@ -1,5 +1,6 @@
 // A contract run as a native module. See run_module.cpp.
 #include "actions.hpp"
+#include "session.hpp"
 
 #include <sysio/print.hpp>
 
@@ -37,5 +38,11 @@ extern "C" __attribute__((visibility("default"))) void apply( uint64_t, uint64_t
       case module_action::print_text:
          sysio::print( "still running" );
          break;
+      case module_action::call_member_abort: {
+         session s;
+         s.abort();
+         sysio::print( s.aborted() ? "member called" : "member not called" );
+         break;
+      }
    }
 }

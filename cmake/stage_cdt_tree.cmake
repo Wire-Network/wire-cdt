@@ -76,10 +76,10 @@ if(NOT STAGE_NATIVE)
 endif()
 
 if(STAGE_NATIVE)
-   # native -> include/sysio/native
+   # native -> include/sysio/native, without the fmt code that only the native library includes
    file(COPY "${STAGE_SOURCE_DIR}/native"
         DESTINATION "${STAGE_BINARY_DIR}/include/sysio"
-        ${header_patterns} PATTERN "softfloat" EXCLUDE)
+        ${header_patterns} PATTERN "softfloat" EXCLUDE PATTERN "fmt" EXCLUDE)
 
    # native/native -> include/sysiolib/native (inside the tree pruned above)
    file(COPY "${STAGE_SOURCE_DIR}/native/native"

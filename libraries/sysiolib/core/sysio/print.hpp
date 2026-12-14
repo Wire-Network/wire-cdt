@@ -7,13 +7,10 @@
 #include "check.hpp"
 #include "varint.hpp"
 
-// Vendored beside this header, see fmt/README.md; quotes keep any other fmt from shadowing it. It is only a
-// compile-time checker, so a contract that uses its own fmt as header-only must not make it include fmt's formatting
-// code, which the CDT does not ship.
-#pragma push_macro("FMT_HEADER_ONLY")
-#undef FMT_HEADER_ONLY
+// The CDT's own copy of fmt's compile-time format check, see fmt/README.md. Its names are all its own, so a contract
+// can use another fmt beside it.
+#define SYSIO_FMT_USE_LOCALE 0
 #include "fmt/base.h"
-#pragma pop_macro("FMT_HEADER_ONLY")
 
 #include <concepts>
 #include <cstddef>
@@ -30,7 +27,7 @@
 // sysio::print_fmt depends on fmt rejecting a bad format string at compile time. fmt does that only with consteval:
 // a pre-C++20 build, or an fmt update that loses the local patch described in fmt/README.md, would turn
 // the check off and let a malformed format reach the chain. Fail the build instead.
-static_assert(FMT_USE_CONSTEVAL,
+static_assert(SYSIO_FMT_USE_CONSTEVAL,
               "sysio/print.hpp needs fmt's compile-time format check (consteval): build with C++20 or later, and use "
               "the CDT's patched fmt/base.h");
 
@@ -67,8 +64,8 @@ namespace sysio {
     *  1. implement `T::print()const`; `print(t)` calls it. It does not make `T` a `print_fmt` argument.
     *  2. implement `void print(const T&)` in `T`'s namespace; `print` with more than one argument calls it.
     *  3. make it a `print_fmt` argument that prints through a string: specialize `sysio::print_arg_traits<T>` with
-    *     `static std::string convert(const T&)` and specialize `fmt::formatter<T>` as `sysio::print_string_formatter`,
-    *     the way `<sysio/asset.hpp>` does for `sysio::asset`.
+    *     `static std::string convert(const T&)` and specialize `sysio_fmt::formatter<T>` as
+    *     `sysio::print_string_formatter`, the way `<sysio/asset.hpp>` does for `sysio::asset`.
     */
 
    /**
@@ -103,7 +100,7 @@ namespace sysio {
     *  - **converted:** `static U convert(const T&)`, where `U` is a direct type, such as `std::string` for a type
     *    that prints through its string form.
     *
-    *  Every type with a specialization also needs an `fmt::formatter`, so the compile-time check accepts it.
+    *  Every type with a specialization also needs a `sysio_fmt::formatter`, so the compile-time check accepts it.
     *
     *  @ingroup console
     */
@@ -111,7 +108,7 @@ namespace sysio {
    struct print_arg_traits {};
 
    /**
-    *  `fmt::formatter` for a type the host prints as a string: a `name`, `bytes`, or converted argument.
+    *  `sysio_fmt::formatter` for a type the host prints as a string: a `name`, `bytes`, or converted argument.
     *
     *  `parse` is the string formatter's, so the compile-time check accepts exactly the specs a string takes (fill,
     *  align, width, precision, `s` and `?`), the specs the host applies to the string it prints. `format` is
@@ -121,7 +118,7 @@ namespace sysio {
     *
     *  @ingroup console
     */
-   struct print_string_formatter : fmt::formatter<fmt::string_view> {
+   struct print_string_formatter : sysio_fmt::formatter<sysio_fmt::string_view> {
       /// Declared only; see the type's documentation.
       template <typename T, typename Context>
       auto format( const T& value, Context& ctx ) const -> typename Context::iterator;
@@ -277,7 +274,7 @@ namespace sysio {
 
       /// Makes the host call for a checked format string and direct arguments.
       template <direct_arg... Values>
-      inline void print_packed( fmt::string_view format, const Values&... values ) {
+      inline void print_packed( sysio_fmt::string_view format, const Values&... values ) {
          const uint32_t format_size = to_wire_size( format.size() );
          if constexpr ( sizeof...(Values) == 0 ) {
             internal_use_do_not_use::print_fmt( format.data(), format_size, nullptr, 0 );
@@ -485,16 +482,40 @@ namespace sysio {
       }
    };
 
+} // namespace sysio
+
+/// fmt's compile-time check for a `std::span` of bytes: printed as a lowercase-hex string.
+template <typename T, std::size_t Extent>
+   requires sysio::print_detail::is_byte_v<T>
+struct sysio_fmt::formatter<std::span<T, Extent>> : sysio::print_string_formatter {};
+
+namespace sysio {
+   /**
+    *  Makes a `print_fmt` format string of text that is not known at compile time. Nothing checks it: for a bad format
+    *  the host prints an error marker, and the action goes on.
+    *
+    *  @ingroup console
+    *  @param format - the format string, which has to outlive the `print_fmt` call
+    *
+    *  Example:
+    *  @code
+    *  sysio::print_fmt( sysio::runtime_format( pattern ), 5 );
+    *  @endcode
+    */
+   inline auto runtime_format( std::string_view format ) {
+      return sysio_fmt::runtime( sysio_fmt::string_view( format.data(), format.size() ) );
+   }
+
    /**
     *  Formats the arguments like `std::format` and prints the result, in one host call.
     *
     *  The format string is checked against the argument types at compile time: a malformed format string, a field
-    *  without an argument, or a spec that does not fit its argument fails to compile. (`fmt::runtime(s)` skips the
-    *  check; the host then prints an error marker for a bad format instead of failing the action.) A format string
-    *  without arguments is passed through as is, so `{{` and `}}` print a single brace. The host ignores the `L`
-    *  (locale) flag. A call takes at most 128 arguments; a format string above 64 KiB, or `bytes` arguments above
-    *  32 KiB in total, print an error marker. Two specs compile but also print the marker: `p`, and a dynamic width or
-    *  precision taken from a `bool`, `char` or 128-bit integer.
+    *  without an argument, or a spec that does not fit its argument fails to compile (`runtime_format` skips the
+    *  check). A format string without arguments is passed through as is, so `{{` and `}}` print a single brace. The
+    *  host ignores the `L` (locale) flag. A call takes at most 128 arguments. It prints an error marker for a format
+    *  string above 64 KiB, `bytes` arguments above 32 KiB in total, or fields that quote more than 64 KiB of text with
+    *  a precision (`{:.8?}`), each field counting its argument in full. Some specs compile but also print the marker:
+    *  `p`, a width or precision above 1024, and a dynamic one taken from a `bool`, `char` or 128-bit integer.
     *
     *  The argument types are those `print_arg_traits` describes: integers up to 128 bits, `float`, `double`,
     *  `long double`, `bool`, `char`, strings (`std::string`, `std::string_view`, `const char*`, `char` arrays),
@@ -512,7 +533,7 @@ namespace sysio {
     *  @endcode
     */
    template <typename... Args>
-   inline void print_fmt( fmt::format_string<Args...> format, Args&&... args ) {
+   inline void print_fmt( sysio_fmt::format_string<Args...> format, Args&&... args ) {
       static_assert( sizeof...(Args) <= print_detail::max_args,
                      "sysio::print_fmt: the host formats at most 128 arguments in one call" );
       static_assert( ( print_detail::print_arg<Args> && ... ),
@@ -520,7 +541,7 @@ namespace sysio {
                      "float, double, long double, bool, char, a string (std::string, std::string_view, const char*, "
                      "char array), sysio::name, bytes (sysio::fixed_bytes, std::span of bytes), or a CDT type that "
                      "prints as a string (see sysio::print_arg_traits)" );
-      const fmt::string_view checked = format.get();
+      const sysio_fmt::string_view checked = format.get();
       print_detail::print_packed( checked, print_detail::to_direct( args )... );
    }
 
@@ -672,8 +693,3 @@ namespace sysio {
 
    static iostream cout;
 } // namespace sysio
-
-/// fmt's compile-time check for a `std::span` of bytes: printed as a lowercase-hex string.
-template <typename T, std::size_t Extent>
-   requires sysio::print_detail::is_byte_v<T>
-struct fmt::formatter<std::span<T, Extent>> : sysio::print_string_formatter {};

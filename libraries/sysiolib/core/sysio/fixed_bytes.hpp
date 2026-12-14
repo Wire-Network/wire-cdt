@@ -400,4 +400,4 @@ namespace sysio {
 
 /// fmt's compile-time check for a `sysio::fixed_bytes`: the host prints it as a lowercase-hex string.
 template <size_t Size>
-struct fmt::formatter<sysio::fixed_bytes<Size>> : sysio::print_string_formatter {};
+struct sysio_fmt::formatter<sysio::fixed_bytes<Size>> : sysio::print_string_formatter {};

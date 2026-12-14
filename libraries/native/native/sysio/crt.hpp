@@ -1,6 +1,10 @@
 #pragma once
 #include <setjmp.h>
 
+/// Tells the compiler that setjmp returns twice, which it no longer knows by itself: the native build passes
+/// -fno-builtin. Without it, a local variable can lose its value by the second return.
+extern "C" __attribute__((returns_twice)) int setjmp( jmp_buf );
+
 #include <string>
 #include <string_view>
 
@@ -26,16 +30,10 @@ namespace sysio { namespace cdt {
    /**
     *  Formats one `print_fmt` call the way the native tester's default console prints it.
     *
-    *  Decodes the packed arguments (`<sysio/print.h>`) and formats them with the `std::format` subset the tester
-    *  supports: automatic and manual argument indexing, `{{`/`}}`, fill and alignment, sign, `#`, `0`, width and
-    *  precision (also dynamic), and the presentation types for integers (`d x X b B o c`), floating point
-    *  (`e E f F g G`), strings (`s ?`), `bool` and `char`. Like the chain, a bad format or argument stops formatting
-    *  and appends `<print_fmt error: REASON>`, within the chain's limits (a 64 KiB format string, 128 arguments,
-    *  32 KiB of `bytes` arguments in total, width and precision up to 1024, 64 KiB of output with the marker).
-    *
-    *  Floating point defaults to the shortest decimal that reads back as the same value, with fmt's choice between
-    *  fixed and exponent notation. An `f128` argument holds the native build's `long double` and is formatted as a
-    *  `double`, as the chain formats wasm's.
+    *  Decodes the packed arguments (`<sysio/print.h>`) and formats them with the fmt version the chain uses, so the
+    *  text is the one a node prints. Like the chain, a bad format or argument stops formatting and appends
+    *  `<print_fmt error: REASON>`, within the chain's limits (see `<sysio/print.h>`). An `f128` argument is formatted
+    *  as a `double`.
     *
     *  @param fmt - the format string
     *  @param args - the packed arguments

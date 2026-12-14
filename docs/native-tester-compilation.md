@@ -188,7 +188,7 @@ gdb ./hello_test
 
 ## Intrinsics
 
-All blockchain intrinsics are mockable through the `intrinsics::set_intrinsic` / `intrinsics::get_intrinsic` API. The native runtime pre-registers a default `print_fmt`, which decodes the packed arguments and formats them (see `sysio::cdt::format_print_fmt` in `native/sysio/crt.hpp` for the supported `std::format` subset) onto the output `CHECK_PRINT` inspects. All other intrinsics (e.g., `require_auth`, `read_action_data`, `kv_*`) must be mocked by your test before calling contract code that uses them. A test can also replace `print_fmt` to inspect the packed arguments themselves.
+All blockchain intrinsics are mockable through the `intrinsics::set_intrinsic` / `intrinsics::get_intrinsic` API. The native runtime pre-registers a default `print_fmt`, which decodes the packed arguments and prints the text a node would print (see `sysio::cdt::format_print_fmt` in `native/sysio/crt.hpp`) onto the output `CHECK_PRINT` inspects. All other intrinsics (e.g., `require_auth`, `read_action_data`, `kv_*`) must be mocked by your test before calling contract code that uses them. A test can also replace `print_fmt` to inspect the packed arguments themselves.
 
 ```cpp
 // Set a mock intrinsic

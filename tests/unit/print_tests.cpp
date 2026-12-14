@@ -76,7 +76,7 @@ namespace {
 
    /// What the native tester's console prints for one print_fmt call.
    template <typename... Args>
-   std::string formatted( fmt::format_string<Args...> f, Args&&... args ) {
+   std::string formatted( sysio_fmt::format_string<Args...> f, Args&&... args ) {
       const auto calls = record( [&]() { sysio::print_fmt( f, std::forward<Args>( args )... ); } );
       if ( calls.size() != 1 )
          return "<not one call>";
@@ -307,6 +307,10 @@ SYSIO_TEST_BEGIN(native_utf8_test)
    CHECK_EQUAL( formatted( "{:.2}|", "\xffz!" ), "\xffz|" ) // a byte that is not UTF-8 counts as one column
    CHECK_EQUAL( formatted( "{:?}", "\u00e9\x01\xff" ), "\"\u00e9\\x01\\xff\"" )
    CHECK_EQUAL( formatted( "[{:5?}]", 'a' ), "['a'    ]" ) // a char counts as one column even when quoted
+   // `?` escapes the characters Unicode does not print, and the escape counts toward the width.
+   CHECK_EQUAL( formatted( "{:?}", "a\u2028b" ), "\"a\\u2028b\"" )
+   CHECK_EQUAL( formatted( "[{:>10?}]", "\u200b" ), "[  \"\\u200b\"]" )
+   CHECK_EQUAL( formatted( "{:?}", "\U000e0001" ), "\"\\U000e0001\"" )
    CHECK_EQUAL( sysio::cdt::format_print_fmt( "{:\xff<3}", packed( 1 ) ),
                 "<print_fmt error: invalid UTF-8 in format spec>" )
 SYSIO_TEST_END
@@ -321,6 +325,17 @@ SYSIO_TEST_BEGIN(native_format_test)
    CHECK_EQUAL( formatted( "{:+} {: } {:06} {:+06}", 5, 5, -5, 5 ), "+5  5 -00005 +00005" )
    CHECK_EQUAL( formatted( "{:x} {:#X} {:#b} {:o} {:#o} {:c}", 255u, 255u, 5u, 8u, 8u, 65 ), "ff 0XFF 0b101 10 010 A" )
    CHECK_EQUAL( formatted( "{:#x}", std::numeric_limits<unsigned __int128>::max() ), "0xffffffffffffffffffffffffffffffff" )
+   {
+      // 128-bit decimals around the 64-bit boundary: 2^64 - 1, 2^64, 10^20, and the limits.
+      const unsigned __int128 word = std::numeric_limits<uint64_t>::max();
+      CHECK_EQUAL( formatted( "{} {}", word, word + 1 ), "18446744073709551615 18446744073709551616" )
+      CHECK_EQUAL( formatted( "{:>24}|{:<+24}|", ( word + 1 ) * 5 + 7766279631452241920u, static_cast<__int128>( 0 ) ),
+                   "   100000000000000000000|+0                      |" )
+      CHECK_EQUAL( formatted( "{:040}", std::numeric_limits<unsigned __int128>::max() ),
+                   "0340282366920938463463374607431768211455" )
+      CHECK_EQUAL( formatted( "{:d}", std::numeric_limits<__int128>::min() ),
+                   "-170141183460469231731687303715884105728" )
+   }
    CHECK_EQUAL( formatted( "{:.3f} {:e} {:.2e} {:g} {:.3}", 3.14159, 1234.5, 0.000123, 0.0001, 2.0 / 3 ),
                 "3.142 1.234500e+03 1.23e-04 0.0001 0.667" )
    CHECK_EQUAL( formatted( "{} {} {} {}", 0.1, 1e16, 1e15, 1e-5 ), "0.1 1e+16 1000000000000000 1e-05" )
@@ -335,6 +350,10 @@ SYSIO_TEST_BEGIN(native_format_test)
                    tag( print_arg_tag::f128 ) + std::string( 14, '\0' ) + bytes( { 0x00, 0xc0 } ) ), "1.5 -2" )
    CHECK_EQUAL( formatted( "{:.2} {:?} {:?}", "hello", "a\"b\n", 'q' ), "he \"a\\\"b\\n\" 'q'" )
    CHECK_EQUAL( formatted( "{} {:d} {:>5}", true, false, true ), "true 0  true" )
+   CHECK_EQUAL( formatted( "{:04}|{:06}|{:<06}", true, false, true ), "true|0false|true  " ) // `0` pads text too
+   CHECK_EQUAL( formatted( "{:c}|{:04c}|{:<3c}", 321, 65, 65 ), "A|000A|A  " ) // an integer prints as its low byte
+   CHECK_EQUAL( formatted( "{:d} {:#x} {:04d}", '\xff', '\xff', 'A' ), "255 0xff 0065" ) // a char is unsigned
+   CHECK_EQUAL( formatted( "{:a}", 1.5 ), "0x1.8p+0" )
    CHECK_EQUAL( formatted( "{:{}}|{:.{}f}", 7, 4, 1.25, 1 ), "   7|1.2" )
    CHECK_EQUAL( formatted( "{:L}", 1000 ), "1000" ) // the locale flag is dropped
    {
@@ -343,36 +362,50 @@ SYSIO_TEST_BEGIN(native_format_test)
                    "deadbeef   deadbeef" )
    }
 
-   // A format the compile-time check cannot see (fmt::runtime) fails on the console, not in the action.
-   CHECK_EQUAL( formatted( fmt::runtime( "a {} {" ), 1 ), "a 1 <print_fmt error: invalid replacement field>" )
-   CHECK_EQUAL( formatted( fmt::runtime( "{} {}" ), 1 ), "1 <print_fmt error: argument not found>" )
-   CHECK_EQUAL( formatted( fmt::runtime( "{:d}" ), "s" ), "<print_fmt error: invalid format specifier for string>" )
-   CHECK_EQUAL( formatted( fmt::runtime( "{0} {}" ), 1, 2 ),
+   // A format the compile-time check does not see fails on the console, not in the action. The chain, and so the
+   // tester, checks every field's shape, width and precision before it prints anything; fmt finds the other errors on
+   // the way.
+   using sysio::runtime_format;
+   CHECK_EQUAL( formatted( runtime_format( "{:>4}" ), 1 ), "   1" )
+   CHECK_EQUAL( formatted( runtime_format( "a {} {" ), 1 ), "<print_fmt error: invalid replacement field>" )
+   CHECK_EQUAL( formatted( runtime_format( "{} }" ), 1 ), "<print_fmt error: unmatched '}' in format string>" )
+   CHECK_EQUAL( formatted( runtime_format( "{} {}" ), 1 ), "1 <print_fmt error: argument not found>" )
+   CHECK_EQUAL( formatted( runtime_format( "{:d}" ), "s" ), "<print_fmt error: invalid format specifier>" )
+   CHECK_EQUAL( formatted( runtime_format( "{0} {}" ), 1, 2 ),
                 "1 <print_fmt error: cannot switch from manual to automatic argument indexing>" )
-   CHECK_EQUAL( formatted( fmt::runtime( "{:2000}" ), 1 ), "<print_fmt error: width or precision above 1024>" )
-   CHECK_EQUAL( formatted( fmt::runtime( "{:.3}" ), 1 ), "<print_fmt error: precision not allowed for an integer>" )
+   CHECK_EQUAL( formatted( runtime_format( "{:2000}" ), 1 ),
+                "<print_fmt error: width, precision or argument id above 1024>" )
+   CHECK_EQUAL( formatted( runtime_format( "{:.}" ), 1.5 ), "<print_fmt error: expected a precision after '.'>" )
+   CHECK_EQUAL( formatted( runtime_format( "{:p}" ), 1 ), "<print_fmt error: unsupported format spec>" )
 SYSIO_TEST_END
 
 // Malformed packed arguments, which only a hand-built call can produce.
 SYSIO_TEST_BEGIN(native_bad_args_test)
    using sysio::cdt::format_print_fmt;
    // A dynamic width or precision is an integer of up to 64 bits, as on the chain.
-   const std::string_view bad_count = "<print_fmt error: width or precision is not an integer of up to 64 bits>";
-   CHECK_EQUAL( sysio::cdt::format_print_fmt( "{:.2}", packed( true ) ),
-                "<print_fmt error: precision not allowed for bool>" )
+   const std::string_view bad_count =
+      "<print_fmt error: dynamic width or precision must be an integer in [0, 1024]>";
+   CHECK_EQUAL( format_print_fmt( "{:.2}", packed( true ) ), "<print_fmt error: invalid format specifier>" )
    CHECK_EQUAL( formatted( "{:{}}", 7, 3 ), "  7" )
    CHECK_EQUAL( formatted( "{:.{}}", "abc", 2u ), "ab" )
    CHECK_EQUAL( formatted( "{:{}}", 7, static_cast<__int128>( 3 ) ), bad_count )
    CHECK_EQUAL( formatted( "{:{}}", 7, static_cast<unsigned __int128>( 3 ) ), bad_count )
    CHECK_EQUAL( formatted( "{:.{}}", "abc", static_cast<__int128>( 2 ) ), bad_count )
    CHECK_EQUAL( formatted( "{:.{}}", "abc", static_cast<unsigned __int128>( 2 ) ), bad_count )
-   CHECK_EQUAL( format_print_fmt( "{}", bytes( { 12 } ) ), "<print_fmt error: unknown argument tag>" )
+   CHECK_EQUAL( format_print_fmt( "{}", bytes( { 12 } ) ), "<print_fmt error: unknown argument tag 12>" )
    CHECK_EQUAL( format_print_fmt( "{}", tag( print_arg_tag::u64 ) + bytes( { 1, 2 } ) ),
                 "<print_fmt error: truncated arguments>" )
    CHECK_EQUAL( format_print_fmt( "{}", tag( print_arg_tag::string ) + bytes( { 5 } ) + "ab" ),
                 "<print_fmt error: truncated arguments>" )
    CHECK_EQUAL( format_print_fmt( "{}", tag( print_arg_tag::boolean ) + bytes( { 2 } ) ),
-                "<print_fmt error: boolean argument is not 0 or 1>" )
+                "<print_fmt error: bool argument must be 0 or 1, got 2>" )
+   // A string length is a varuint32: at most five bytes, and compared in full with what follows it.
+   const std::string string_tag = tag( print_arg_tag::string );
+   CHECK_EQUAL( format_print_fmt( "{}", string_tag + bytes( { 0x80, 0x80, 0x80, 0x80, 0x80, 0 } ) ),
+                "<print_fmt error: argument length is not a varuint32>" )
+   CHECK_EQUAL( format_print_fmt( "{}", string_tag + bytes( { 0x81, 0x80, 0x80, 0x80, 0x10 } ) + "a" ),
+                "<print_fmt error: truncated arguments>" )
+   CHECK_EQUAL( format_print_fmt( "{}", string_tag + bytes( { 0x81, 0x80, 0x80, 0x80, 0 } ) + "a" ), "a" )
    {
       std::string many;
       for ( int i = 0; i < 129; ++i ) many += tag( print_arg_tag::character ) + "c";
@@ -382,27 +415,36 @@ SYSIO_TEST_BEGIN(native_bad_args_test)
       // 32769 bytes = varuint32 0x81 0x80 0x02.
       const std::string big( 32 * 1024 + 1, '\x01' );
       CHECK_EQUAL( format_print_fmt( "{}", tag( print_arg_tag::bytes ) + bytes( { 0x81, 0x80, 0x02 } ) + big ),
-                   "<print_fmt error: bytes arguments above 32 KiB in total>" )
+                   "<print_fmt error: bytes arguments above 32768 bytes in total>" )
       // The cap is on all bytes arguments together: two of 16385 bytes (varuint32 0x81 0x80 0x01) pass it.
       const std::string half( 16 * 1024 + 1, '\x01' );
       const std::string arg = tag( print_arg_tag::bytes ) + bytes( { 0x81, 0x80, 0x01 } ) + half;
-      CHECK_EQUAL( format_print_fmt( "{}{}", arg + arg ), "<print_fmt error: bytes arguments above 32 KiB in total>" )
+      CHECK_EQUAL( format_print_fmt( "{}{}", arg + arg ),
+                   "<print_fmt error: bytes arguments above 32768 bytes in total>" )
+   }
+   {
+      // Text quoted with a precision counts in full for each field: at most 64 KiB in one call.
+      // 32768 = varuint32 0x80 0x80 0x02.
+      const std::string arg =
+         tag( print_arg_tag::string ) + bytes( { 0x80, 0x80, 0x02 } ) + std::string( 32 * 1024, 'w' );
+      CHECK_EQUAL( format_print_fmt( "{0:.2?}{0:.3?}", arg ), "\"w\"ww" )
+      CHECK_EQUAL( format_print_fmt( "{0:.2?}{0:.2?}{0:.2?}", arg ),
+                   "<print_fmt error: text quoted with a precision above 65536 bytes in total>" )
+      CHECK_EQUAL( format_print_fmt( "{0:.2}{0:.2}{0:.2}", arg ), "wwwwww" )
    }
    {
       const std::string at_cap( 64 * 1024, 'f' );
       CHECK_EQUAL( format_print_fmt( at_cap, "" ), at_cap )
-      CHECK_EQUAL( format_print_fmt( at_cap + "f", "" ), "<print_fmt error: format string above 64 KiB>" )
+      CHECK_EQUAL( format_print_fmt( at_cap + "f", "" ), "<print_fmt error: format string above 65536 bytes>" )
    }
    {
-      // Output stops at 64 KiB, the marker included. 1000 = varuint32 0xe8 0x07.
+      // Output stops before the text that would pass 64 KiB. 1000 = varuint32 0xe8 0x07.
       const std::string chunk( 1000, 'w' );
       const std::string arg = tag( print_arg_tag::string ) + bytes( { 0xe8, 0x07 } ) + chunk;
       std::string args, format;
       for ( int i = 0; i < 70; ++i ) { args += arg; format += "{}"; }
-      const std::string out = format_print_fmt( format, args );
-      const std::string marker = "<print_fmt error: output above 64 KiB>";
-      CHECK_EQUAL( out.size(), 64u * 1024 )
-      CHECK_EQUAL( out.substr( out.size() - marker.size() ), marker )
+      CHECK_EQUAL( format_print_fmt( format, args ),
+                   std::string( 65 * 1000, 'w' ) + "<print_fmt error: output above 65536 bytes>" )
    }
    {
       // A field that fails once the text has reached the limit: the text is cut to leave room for the marker.
