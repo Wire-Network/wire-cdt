@@ -48,6 +48,8 @@ foreach(module module_native own_fmt_first own_fmt_last)
       target_link_options(${module} PRIVATE -Wl,--gc-sections)
    endif()
 endforeach()
+# End the program at undefined behavior the sanitizer finds in the sysiolib headers.
+target_compile_options(module_native PRIVATE -fsanitize=undefined -fsanitize-trap=undefined)
 if(NOT APPLE)
    # Unwinding from a module into the program needs the one shared unwinder the modules link.
    target_link_libraries(run_module PRIVATE gcc_s stdc++)

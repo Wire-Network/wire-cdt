@@ -71,6 +71,10 @@ int main( int argc, char** argv ) {
    run( module_action::call_member_abort );
    expect( printed_args.find( "member called" ) != std::string::npos, "a member function called abort is called" );
 
+   // Three empty values: tag 9 (string) twice and 11 (bytes), each with a zero length.
+   run( module_action::print_empty );
+   expect( printed_args == std::string( "\x09\0\x0b\0\x09\0", 6 ), "empty values pack as a zero length" );
+
    // Tag 5 (f64) and the little-endian double, or tag 6 (f128) and the little-endian binary128.
    run( module_action::print_long_double );
    const std::string as_double( "\x05\0\0\0\0\0\0\xf8\x3f", 9 );

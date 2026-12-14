@@ -183,7 +183,8 @@ namespace sysio {
       /// Writes a varuint32 length and the bytes it counts, and returns the end.
       inline char* put_counted( char* out, const void* data, uint32_t size ) {
          out = put_varuint32( out, size );
-         std::memcpy( out, data, size );
+         if ( size != 0 ) // the data of an empty value may be a null pointer
+            std::memcpy( out, data, size );
          return out + size;
       }
 
@@ -512,10 +513,13 @@ namespace sysio {
     *  The format string is checked against the argument types at compile time: a malformed format string, a field
     *  without an argument, or a spec that does not fit its argument fails to compile (`runtime_format` skips the
     *  check). A format string without arguments is passed through as is, so `{{` and `}}` print a single brace. The
-    *  host ignores the `L` (locale) flag. A call takes at most 128 arguments. It prints an error marker for a format
-    *  string above 64 KiB, `bytes` arguments above 32 KiB in total, or fields that quote more than 64 KiB of text with
-    *  a precision (`{:.8?}`), each field counting its argument in full. Some specs compile but also print the marker:
-    *  `p`, a width or precision above 1024, and a dynamic one taken from a `bool`, `char` or 128-bit integer.
+    *  host ignores the `L` (locale) flag.
+    *
+    *  A call takes at most 128 arguments and prints at most 4 KiB: longer output is cut and ends with an error marker.
+    *  It prints only the marker for a format string above 4 KiB, `bytes` arguments above 2 KiB in total, or fields that
+    *  quote more than 4 KiB of text with a precision (`{:.8?}`), each field counting its whole argument up to 4 KiB.
+    *  Some specs compile but also print the marker: `p`, a width or precision above 1024, and a dynamic one taken from
+    *  a `bool`, `char` or 128-bit integer.
     *
     *  The argument types are those `print_arg_traits` describes: integers up to 128 bits, `float`, `double`,
     *  `long double`, `bool`, `char`, strings (`std::string`, `std::string_view`, `const char*`, `char` arrays),

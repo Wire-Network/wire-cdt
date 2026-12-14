@@ -13,15 +13,17 @@
 #include <array>
 #include <cstdint>
 #include <cstring>
-#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
-#include <vector>
+#include <type_traits>
 
 namespace {
-   /// Ends the call being formatted; its marker gives `reason`.
-   [[noreturn]] void fail( std::string_view reason );
+   /// Records an error fmt reports.
+   void set_fmt_error( const char* reason );
+
+   /// Returns from fmt to run_fmt.
+   [[noreturn]] void leave_fmt();
 
    /// Divides `value` by 10 in place and returns the remainder, in 64-bit steps. See the specializations below.
    constexpr uint32_t divide_by_ten( unsigned __int128& value ) {
@@ -70,8 +72,12 @@ namespace detail {
 }
 SYSIO_FMT_END_NAMESPACE
 
-// The native build has no exceptions: an error in fmt ends the call through fail().
-#define SYSIO_FMT_THROW( x ) ::fail( ( x ).what() )
+// The native build has no exceptions. The exception object `x` is gone before fmt is left.
+#define SYSIO_FMT_THROW( x )           \
+   do {                                \
+      ::set_fmt_error( ( x ).what() ); \
+      ::leave_fmt();                   \
+   } while ( false )
 #define SYSIO_FMT_USE_FLOAT128 0
 #include "fmt/format.h"
 #include "fmt/format-inl.h"
@@ -90,8 +96,8 @@ namespace {
    constexpr std::string_view error_suffix = ">";
 
    /// The chain's per-call limits.
-   constexpr std::size_t max_output_size = 64 * 1024;
-   constexpr std::size_t max_format_size = max_output_size;
+   constexpr std::size_t max_output_size  = 4 * 1024;
+   constexpr std::size_t max_format_size  = max_output_size;
    constexpr std::size_t max_bytes_total  = max_output_size / 2; ///< all of a call's bytes arguments together
    constexpr std::size_t max_quoted_total = max_output_size;     ///< text quoted with a precision, by field
    constexpr std::size_t max_width        = 1024;                ///< of a width or a precision
@@ -108,78 +114,104 @@ namespace {
    /// Bits in a byte.
    constexpr uint32_t bits_per_byte = 8;
 
-   /// Allocator for the output buffer: the first allocation past the output limit ends the call.
-   struct capped_allocator {
-      using value_type = char;
-
-      char* allocate( std::size_t n ) {
-         if ( n > max_output_size )
-            fail( sysio_fmt::format( "output above {} bytes", max_output_size ) );
-         return std::allocator<char>{}.allocate( n );
-      }
-      void deallocate( char* p, std::size_t n ) { std::allocator<char>{}.deallocate( p, n ); }
-      std::size_t max_size() const { return max_output_size; }
-      bool operator==( const capped_allocator& ) const = default;
-   };
-
    /// The decoded arguments of one call. Arrays rather than vectors: fmt's argument holds a 128-bit integer, which
    /// needs 16-byte alignment, and the native heap aligns to 8.
    struct arg_list {
       std::array<sysio_fmt::basic_format_arg<sysio_fmt::context>, max_args> values;
       std::array<std::optional<uint64_t>, max_args> integers; ///< what a dynamic width or precision may use
       std::array<std::string, max_args>             texts;    ///< the text of the name and bytes arguments
-      std::array<std::size_t, max_args>             text_sizes = {}; ///< bytes of text an argument prints as
+      std::array<std::size_t, max_args>             text_sizes = {}; ///< bytes of text, up to the output limit
       std::size_t                                   count = 0;
 
       /// Adds an argument that prints as `text`, which has to outlive the call.
       void set_text( std::string_view text ) {
          values[count]     = text;
-         text_sizes[count] = text.size();
+         text_sizes[count] = std::min( text.size(), max_output_size );
       }
    };
 
-   /// One print_fmt call. It holds everything a failure must not lose.
-   struct print_call {
-      arg_list    args;
-      std::string reason; ///< why the call failed, empty if it did not
-      jmp_buf     on_failure;
-      sysio_fmt::basic_memory_buffer<char, sysio_fmt::inline_buffer_size, capped_allocator> out;
+   struct print_call;
+
+   /// fmt's output, up to the output limit. A write past it fills the buffer and fails the call; the rest is dropped.
+   class capped_buffer : public sysio_fmt::detail::buffer<char> {
+    public:
+      explicit capped_buffer( print_call& call ) : buffer( grow ), call( call ) { set( kept.data(), kept.size() ); }
+
+      std::string_view text() const { return { kept.data(), full ? kept.size() : size() }; }
+
+    private:
+      /// fmt calls this when its next write does not fit. While there is room left it writes as much as fits.
+      static void grow( buffer& base, std::size_t );
+
+      print_call&                       call;
+      std::array<char, max_output_size> kept;
+      bool                              full = false;
+      std::array<char, 256>             dropped; ///< where fmt writes once the buffer is full
    };
 
-   /// The call being formatted.
-   print_call* current_call = nullptr;
+   /// One print_fmt call.
+   struct print_call {
+      arg_list      args;
+      std::string   error; ///< why the call failed, empty if it did not
+      capped_buffer out{ *this };
+      jmp_buf       fmt_error; ///< in run_fmt
 
-   /// Jumps back to format_print_fmt. As when a test's action fails, the objects in between are not destroyed: they
-   /// hold nothing but memory.
-   void fail( std::string_view reason ) {
-      current_call->reason = reason;
-      longjmp( current_call->on_failure, 1 );
+      /// Fails the call. The first reason stays: a later one is its consequence.
+      void fail( std::string_view reason ) {
+         if ( error.empty() )
+            error = reason;
+      }
+
+      bool failed() const { return !error.empty(); }
+   };
+
+   void capped_buffer::grow( buffer& base, std::size_t ) {
+      if ( base.size() < base.capacity() )
+         return;
+      capped_buffer& self = static_cast<capped_buffer&>( base );
+      if ( !self.full ) {
+         self.full = true;
+         self.set( self.dropped.data(), self.dropped.size() );
+         self.call.fail( sysio_fmt::format( "output above {} bytes", max_output_size ) );
+         // fmt stops at the next field, which has no argument any more.
+         self.call.args.values = {};
+      }
+      self.clear();
    }
 
-   /// Reads the packed arguments.
+   /// The call fmt is formatting.
+   print_call* current_call = nullptr;
+
+   void set_fmt_error( const char* reason ) { current_call->fail( reason ); }
+
+   void leave_fmt() { longjmp( current_call->fmt_error, 1 ); }
+
+   /// Reads the packed arguments. Reading past their end fails the call, and gives zeros and empty text from then on.
    class arg_reader {
     public:
-      explicit arg_reader( std::string_view args ) : rest( args ) {}
+      arg_reader( std::string_view args, print_call& call ) : rest( args ), call( call ) {}
 
       bool done() const { return rest.empty(); }
 
       std::string_view read_bytes( std::size_t size ) {
          if ( rest.size() < size )
-            fail( "truncated arguments" );
+            return fail( "truncated arguments" );
          const std::string_view result = rest.substr( 0, size );
          rest.remove_prefix( size );
          return result;
       }
 
-      uint8_t read_byte() { return static_cast<uint8_t>( read_bytes( 1 )[0] ); }
+      uint8_t read_byte() { return read_le<uint8_t>(); }
 
       /// Reads a little-endian unsigned integer.
       template <typename UInt>
       UInt read_le() {
-         const std::string_view bytes = read_bytes( sizeof(UInt) );
-         UInt value = 0;
-         for ( std::size_t i = 0; i < sizeof(UInt); ++i )
-            value |= static_cast<UInt>( static_cast<uint8_t>( bytes[i] ) ) << ( bits_per_byte * i );
+         UInt     value = 0;
+         uint32_t shift = 0;
+         for ( const char c : read_bytes( sizeof(UInt) ) ) {
+            value |= static_cast<UInt>( static_cast<uint8_t>( c ) ) << shift;
+            shift += bits_per_byte;
+         }
          return value;
       }
 
@@ -189,7 +221,7 @@ namespace {
          uint64_t length = 0;
          for ( uint32_t i = 0;; ++i ) {
             if ( i == max_varuint32_bytes )
-               fail( "argument length is not a varuint32" );
+               return fail( "argument length is not a varuint32" );
             const uint8_t byte = read_byte();
             length |= static_cast<uint64_t>( byte & sysio::detail::varint::payload_mask )
                       << ( sysio::detail::varint::bits_per_byte * i );
@@ -200,7 +232,14 @@ namespace {
       }
 
     private:
+      /// Fails the call and skips the rest of the arguments.
+      std::string_view fail( std::string_view reason ) {
+         call.fail( reason );
+         return rest = {};
+      }
+
       std::string_view rest;
+      print_call&      call;
    };
 
    std::optional<print_arg_tag> to_tag( uint8_t byte ) {
@@ -221,16 +260,17 @@ namespace {
    }
 
    /// Decodes the packed arguments.
-   void decode_args( std::string_view packed, arg_list& args ) {
-      arg_reader  reader( packed );
+   void decode_args( std::string_view packed, print_call& call ) {
+      arg_list&   args = call.args;
+      arg_reader  reader( packed, call );
       std::size_t bytes_total = 0;
       for ( ; !reader.done(); ++args.count ) {
          if ( args.count == max_args )
-            fail( sysio_fmt::format( "more than {} arguments", max_args ) );
+            return call.fail( sysio_fmt::format( "more than {} arguments", max_args ) );
          const uint8_t                      tag_byte = reader.read_byte();
          const std::optional<print_arg_tag> tag      = to_tag( tag_byte );
          if ( !tag )
-            fail( sysio_fmt::format( "unknown argument tag {}", tag_byte ) );
+            return call.fail( sysio_fmt::format( "unknown argument tag {}", tag_byte ) );
          auto&        value = args.values[args.count];
          std::string& text  = args.texts[args.count];
          switch ( *tag ) {
@@ -261,16 +301,17 @@ namespace {
                break;
             case print_arg_tag::f128: {
                // Like the chain, print the binary128 value as a double.
-               float128_t v;
-               static_assert( sizeof(v) == sysio::print_detail::f128_size );
-               std::memcpy( &v, reader.read_bytes( sizeof(v) ).data(), sizeof(v) );
+               const unsigned __int128 bits = reader.read_le<unsigned __int128>();
+               float128_t              v;
+               static_assert( sizeof(v) == sizeof(bits) );
+               std::memcpy( &v, &bits, sizeof(v) );
                value = from_softfloat64( f128_to_f64( v ) );
                break;
             }
             case print_arg_tag::boolean: {
                const uint8_t v = reader.read_byte();
                if ( v > 1 )
-                  fail( sysio_fmt::format( "bool argument must be 0 or 1, got {}", v ) );
+                  return call.fail( sysio_fmt::format( "bool argument must be 0 or 1, got {}", v ) );
                value = v == 1;
                break;
             }
@@ -289,7 +330,7 @@ namespace {
                const std::string_view bytes = reader.read_sized();
                bytes_total += bytes.size();
                if ( bytes_total > max_bytes_total )
-                  fail( sysio_fmt::format( "bytes arguments above {} bytes in total", max_bytes_total ) );
+                  return call.fail( sysio_fmt::format( "bytes arguments above {} bytes in total", max_bytes_total ) );
                text = to_hex( bytes );
                args.set_text( text );
                break;
@@ -302,7 +343,7 @@ namespace {
    /// `L`, reading the replacement fields with the std::format grammar. fmt checks the rest.
    class format_limit_checker {
     public:
-      format_limit_checker( std::string_view fmt, const arg_list& args ) : fmt( fmt ), args( args ) {}
+      format_limit_checker( std::string_view fmt, print_call& call ) : fmt( fmt ), call( call ), args( call.args ) {}
 
       /// Checks the format and returns it without its `L` flags.
       std::string check() {
@@ -314,9 +355,10 @@ namespace {
                else
                   replacement_field();
             } else if ( c == '}' ) {
-               if ( peek() != '}' )
+               if ( peek() == '}' )
+                  take();
+               else
                   fail( "unmatched '}' in format string" );
-               take();
             }
          }
          return std::move( checked );
@@ -326,6 +368,12 @@ namespace {
       static constexpr std::string_view align_chars = "<>^";
       static constexpr std::string_view sign_chars  = "+- ";
       static constexpr std::string_view type_chars  = "aAbBcdeEfFgGosxX?";
+
+      /// Fails the call and skips the rest of the format.
+      void fail( std::string_view reason ) {
+         call.fail( reason );
+         pos = fmt.size();
+      }
 
       /// The next character, or null at the end.
       char peek( std::size_t ahead = 0 ) const { return pos + ahead < fmt.size() ? fmt[pos + ahead] : '\0'; }
@@ -366,14 +414,14 @@ namespace {
          take();
          const std::size_t id = arg_id();
          if ( peek() != '}' )
-            fail( "unterminated dynamic width or precision" );
+            return fail( "unterminated dynamic width or precision" );
          take();
          if ( id >= args.count || !args.integers[id] || *args.integers[id] > max_width )
             fail( sysio_fmt::format( "dynamic width or precision must be an integer in [0, {}]", max_width ) );
       }
 
       /// Bytes in the UTF-8 character at the next position, from the top bits of its lead byte.
-      std::size_t character_size() const {
+      std::size_t character_size() {
          const uint8_t lead = static_cast<uint8_t>( fmt[pos] );
          if ( lead >> 7 == 0b0 )
             return 1;
@@ -384,6 +432,7 @@ namespace {
          if ( lead >> 3 == 0b11110 )
             return 4;
          fail( "invalid UTF-8 in format spec" );
+         return 0;
       }
 
       /// Checks `[arg_id][:spec]}`, after the opening brace.
@@ -394,7 +443,7 @@ namespace {
             return;
          }
          if ( peek() != ':' )
-            fail( "invalid replacement field" );
+            return fail( "invalid replacement field" );
          take();
          if ( pos < fmt.size() && peek() != '}' ) {
             const std::size_t fill_size = character_size();
@@ -415,7 +464,7 @@ namespace {
          if ( has_precision ) {
             take();
             if ( peek() != '{' && !at_digit() )
-               fail( "expected a precision after '.'" );
+               return fail( "expected a precision after '.'" );
             width_or_precision();
          }
          if ( peek() == 'L' )
@@ -423,16 +472,18 @@ namespace {
          if ( has_precision && peek() == '?' && id < args.count ) {
             quoted_total += args.text_sizes[id];
             if ( quoted_total > max_quoted_total )
-               fail( sysio_fmt::format( "text quoted with a precision above {} bytes in total", max_quoted_total ) );
+               return fail( sysio_fmt::format( "text quoted with a precision above {} bytes in total",
+                                               max_quoted_total ) );
          }
          if ( at( type_chars ) )
             take();
          if ( peek() != '}' )
-            fail( "unsupported format spec" );
+            return fail( "unsupported format spec" );
          take();
       }
 
       std::string_view fmt;
+      print_call&      call;
       const arg_list&  args;
       std::string      checked; ///< the part read so far, without `L` flags
       std::size_t      pos            = 0;
@@ -440,29 +491,40 @@ namespace {
       std::size_t      quoted_total   = 0; ///< bytes of text quoted with a precision so far, by field
    };
 
-   /// Formats into `call.out`. Does not return if the call fails.
+   /// Formats into `call.out`. fmt reports an error while it reads a field, and then leave_fmt jumps back here: at that
+   /// point neither fmt nor this function holds an object that needs destroying.
+   void run_fmt( print_call& call, sysio_fmt::string_view fmt ) {
+      static_assert( std::is_trivially_destructible_v<sysio_fmt::detail::format_handler<>> &&
+                     std::is_trivially_destructible_v<sysio_fmt::detail::dynamic_format_specs<>> &&
+                     std::is_trivially_destructible_v<sysio_fmt::basic_format_arg<sysio_fmt::context>> );
+      const sysio_fmt::format_args args( call.args.values.data(), static_cast<int>( call.args.count ) );
+      current_call = &call;
+      if ( setjmp( call.fmt_error ) == 0 )
+         sysio_fmt::vformat_to( sysio_fmt::appender( call.out ), fmt, args );
+      current_call = nullptr;
+   }
+
+   /// Checks and formats a call.
    void format( print_call& call, std::string_view fmt, std::string_view args ) {
       if ( fmt.size() > max_format_size )
-         fail( sysio_fmt::format( "format string above {} bytes", max_format_size ) );
-      decode_args( args, call.args );
-      const std::string checked = format_limit_checker( fmt, call.args ).check();
-      sysio_fmt::vformat_to( sysio_fmt::appender( call.out ), checked,
-                             sysio_fmt::format_args( call.args.values.data(), static_cast<int>( call.args.count ) ) );
+         return call.fail( sysio_fmt::format( "format string above {} bytes", max_format_size ) );
+      decode_args( args, call );
+      if ( call.failed() )
+         return;
+      const std::string checked = format_limit_checker( fmt, call ).check();
+      if ( !call.failed() )
+         run_fmt( call, checked );
    }
 } // namespace
 
 namespace sysio { namespace cdt {
    std::string format_print_fmt( std::string_view fmt, std::string_view args ) {
       print_call call;
-      current_call = &call;
-      std::string marker;
-      if ( setjmp( call.on_failure ) == 0 )
-         format( call, fmt, args );
-      else
-         marker = std::string( error_prefix ) + call.reason + std::string( error_suffix );
-      current_call = nullptr;
-      // What was formatted, cut to leave room for the marker of a failed call.
-      const std::size_t room = max_output_size - std::min( marker.size(), max_output_size );
-      return std::string( call.out.data(), std::min( call.out.size(), room ) ) + marker;
+      format( call, fmt, args );
+      if ( !call.failed() )
+         return std::string( call.out.text() );
+      // What was formatted, cut to leave room for the marker.
+      const std::string marker = std::string( error_prefix ) + call.error + std::string( error_suffix );
+      return std::string( call.out.text().substr( 0, max_output_size - marker.size() ) ) + marker;
    }
 }} // namespace sysio::cdt

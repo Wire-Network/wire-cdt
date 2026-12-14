@@ -5,7 +5,9 @@
 #include <sysio/print.hpp>
 
 #include <cstdlib>
+#include <span>
 #include <string>
+#include <string_view>
 
 /// How many live objects an aborting action unwound through.
 extern "C" __attribute__((visibility("default"))) int unwound = 0;
@@ -44,5 +46,8 @@ extern "C" __attribute__((visibility("default"))) void apply( uint64_t, uint64_t
          sysio::print( s.aborted() ? "member called" : "member not called" );
          break;
       }
+      case module_action::print_empty:
+         sysio::print_fmt( "{}{}{}", std::string_view(), std::span<const char>(), static_cast<const char*>( nullptr ) );
+         break;
    }
 }

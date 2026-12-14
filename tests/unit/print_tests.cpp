@@ -11,6 +11,7 @@
 
 #include <array>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <initializer_list>
 #include <limits>
@@ -23,6 +24,23 @@
 using namespace sysio::native;
 using sysio::print_arg_tag;
 using namespace std::literals;
+
+/// The blocks operator new gave out that are still in use, to find a leak. The heap's size does not show one: the
+/// native heap reuses memory only once it is full.
+static int64_t live_blocks = 0;
+
+void* operator new( std::size_t size ) {
+   ++live_blocks;
+   return std::malloc( size );
+}
+
+void operator delete( void* block ) noexcept {
+   if ( block != nullptr )
+      --live_blocks;
+   std::free( block );
+}
+
+void operator delete( void* block, std::size_t ) noexcept { operator delete( block ); }
 
 namespace {
    /// One captured print_fmt host call.
@@ -412,50 +430,74 @@ SYSIO_TEST_BEGIN(native_bad_args_test)
       CHECK_EQUAL( format_print_fmt( "{}", many ), "<print_fmt error: more than 128 arguments>" )
    }
    {
-      // 32769 bytes = varuint32 0x81 0x80 0x02.
-      const std::string big( 32 * 1024 + 1, '\x01' );
-      CHECK_EQUAL( format_print_fmt( "{}", tag( print_arg_tag::bytes ) + bytes( { 0x81, 0x80, 0x02 } ) + big ),
-                   "<print_fmt error: bytes arguments above 32768 bytes in total>" )
-      // The cap is on all bytes arguments together: two of 16385 bytes (varuint32 0x81 0x80 0x01) pass it.
-      const std::string half( 16 * 1024 + 1, '\x01' );
-      const std::string arg = tag( print_arg_tag::bytes ) + bytes( { 0x81, 0x80, 0x01 } ) + half;
+      // 2049 bytes = varuint32 0x81 0x10.
+      const std::string big( 2 * 1024 + 1, '\x01' );
+      CHECK_EQUAL( format_print_fmt( "{}", tag( print_arg_tag::bytes ) + bytes( { 0x81, 0x10 } ) + big ),
+                   "<print_fmt error: bytes arguments above 2048 bytes in total>" )
+      // The cap is on all bytes arguments together: two of 1025 bytes (varuint32 0x81 0x08) pass it.
+      const std::string half( 1024 + 1, '\x01' );
+      const std::string arg = tag( print_arg_tag::bytes ) + bytes( { 0x81, 0x08 } ) + half;
       CHECK_EQUAL( format_print_fmt( "{}{}", arg + arg ),
-                   "<print_fmt error: bytes arguments above 32768 bytes in total>" )
+                   "<print_fmt error: bytes arguments above 2048 bytes in total>" )
    }
    {
-      // Text quoted with a precision counts in full for each field: at most 64 KiB in one call.
-      // 32768 = varuint32 0x80 0x80 0x02.
-      const std::string arg =
-         tag( print_arg_tag::string ) + bytes( { 0x80, 0x80, 0x02 } ) + std::string( 32 * 1024, 'w' );
-      CHECK_EQUAL( format_print_fmt( "{0:.2?}{0:.3?}", arg ), "\"w\"ww" )
-      CHECK_EQUAL( format_print_fmt( "{0:.2?}{0:.2?}{0:.2?}", arg ),
-                   "<print_fmt error: text quoted with a precision above 65536 bytes in total>" )
-      CHECK_EQUAL( format_print_fmt( "{0:.2}{0:.2}{0:.2}", arg ), "wwwwww" )
+      // Text quoted with a precision counts in full for each field: at most 4 KiB in one call. wire-sysio's
+      // print_fmt_tests has the same cases: 64 and 65 fields of 64 bytes.
+      const std::string arg = tag( print_arg_tag::string ) + bytes( { 64 } ) + std::string( 64, 'w' );
+      std::string format, text;
+      for ( int i = 0; i < 64; ++i ) { format += "{0:.2?}"; text += "\"w"; }
+      CHECK_EQUAL( format_print_fmt( format, arg ), text )
+      CHECK_EQUAL( format_print_fmt( format + "{0:.2?}", arg ),
+                   "<print_fmt error: text quoted with a precision above 4096 bytes in total>" )
+      CHECK_EQUAL( format_print_fmt( format + "{0:.2}", arg ), text + "ww" )
+      // A text longer than the output limit counts as 4 KiB, so one field can still quote its start.
+      // 5000 = varuint32 0x88 0x27.
+      const std::string longer = tag( print_arg_tag::string ) + bytes( { 0x88, 0x27 } ) + std::string( 5000, 'w' );
+      CHECK_EQUAL( format_print_fmt( "{:.3?}", longer ), "\"ww" )
+      CHECK_EQUAL( format_print_fmt( "{0:.3?}{0:.3?}", longer ),
+                   "<print_fmt error: text quoted with a precision above 4096 bytes in total>" )
    }
    {
-      const std::string at_cap( 64 * 1024, 'f' );
+      const std::string at_cap( 4 * 1024, 'f' );
       CHECK_EQUAL( format_print_fmt( at_cap, "" ), at_cap )
-      CHECK_EQUAL( format_print_fmt( at_cap + "f", "" ), "<print_fmt error: format string above 65536 bytes>" )
+      CHECK_EQUAL( format_print_fmt( at_cap + "f", "" ), "<print_fmt error: format string above 4096 bytes>" )
    }
    {
-      // Output stops before the text that would pass 64 KiB. 1000 = varuint32 0xe8 0x07.
-      const std::string chunk( 1000, 'w' );
-      const std::string arg = tag( print_arg_tag::string ) + bytes( { 0xe8, 0x07 } ) + chunk;
-      std::string args, format;
-      for ( int i = 0; i < 70; ++i ) { args += arg; format += "{}"; }
-      CHECK_EQUAL( format_print_fmt( format, args ),
-                   std::string( 65 * 1000, 'w' ) + "<print_fmt error: output above 65536 bytes>" )
+      // Output stops at 4 KiB, the marker included: a string that does not fit prints its start.
+      const std::string marker = "<print_fmt error: output above 4096 bytes>";
+      const std::string cut    = std::string( 4 * 1024 - marker.size(), 'w' ) + marker;
+      // 5000 = varuint32 0x88 0x27, 1000 = 0xe8 0x07.
+      const std::string long_arg = tag( print_arg_tag::string ) + bytes( { 0x88, 0x27 } ) + std::string( 5000, 'w' );
+      const std::string arg      = tag( print_arg_tag::string ) + bytes( { 0xe8, 0x07 } ) + std::string( 1000, 'w' );
+      CHECK_EQUAL( format_print_fmt( "{}", long_arg ), cut )
+      CHECK_EQUAL( format_print_fmt( "{:>10}", long_arg ), cut )
+      CHECK_EQUAL( format_print_fmt( "{0}{0}{0}{0}{0}", arg ), cut )
    }
    {
       // A field that fails once the text has reached the limit: the text is cut to leave room for the marker.
-      const std::string half( 32 * 1024, 'w' ); // 32768 = varuint32 0x80 0x80 0x02
-      const std::string arg = tag( print_arg_tag::string ) + bytes( { 0x80, 0x80, 0x02 } ) + half;
-      CHECK_EQUAL( format_print_fmt( "{0}{0}", arg ).size(), 64u * 1024 )
-      const std::string out = format_print_fmt( "{0}{0}{1}", arg );
-      const std::size_t marker_at = out.find( "<print_fmt error: " );
-      CHECK_EQUAL( out.size(), 64u * 1024 )
-      CHECK_EQUAL( out.find_first_not_of( 'w' ), marker_at )
-      CHECK_EQUAL( out.back(), '>' )
+      const std::string half( 2 * 1024, 'w' ); // 2048 = varuint32 0x80 0x10
+      const std::string arg = tag( print_arg_tag::string ) + bytes( { 0x80, 0x10 } ) + half;
+      CHECK_EQUAL( format_print_fmt( "{0}{0}", arg ), half + half )
+      const std::string marker = "<print_fmt error: argument not found>";
+      CHECK_EQUAL( format_print_fmt( "{0}{0}{1}", arg ), std::string( 4 * 1024 - marker.size(), 'w' ) + marker )
+   }
+SYSIO_TEST_END
+
+// A failed call releases its memory, whether the tester, fmt or the output limit fails it.
+SYSIO_TEST_BEGIN(native_failure_memory_test)
+   using sysio::cdt::format_print_fmt;
+   const std::string text( 1000, 'm' );
+   const std::array<std::pair<std::string, std::string>, 5> failures = { {
+      { text + " {}", "" },                                     // fmt finds no argument
+      { text + " {:d}", packed( text ) },                       // fmt refuses the spec
+      { text + " {:2000}", packed( 1 ) },                       // a limit of the format
+      { text, packed( text ) + "\x7f" },                        // a bad argument
+      { std::string( 4 * 1024 - 20, 'm' ) + "{0:.1000f}{0}", packed( 0.1 ) } } }; // the output limit, inside a number
+   for ( const auto& [format, args] : failures ) {
+      const int64_t before = live_blocks;
+      for ( int i = 0; i < 3; ++i )
+         CHECK_EQUAL( format_print_fmt( format, args ).find( "<print_fmt error: " ) != std::string::npos, true )
+      CHECK_EQUAL( live_blocks, before )
    }
 SYSIO_TEST_END
 
@@ -476,5 +518,6 @@ int main(int argc, char** argv) {
    SYSIO_TEST(libc_stdio_test);
    SYSIO_TEST(native_format_test);
    SYSIO_TEST(native_bad_args_test);
+   SYSIO_TEST(native_failure_memory_test);
    return has_failed();
 }

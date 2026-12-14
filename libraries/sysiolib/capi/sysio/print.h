@@ -40,10 +40,10 @@ extern "C" {
  *  `string` argument. The host ignores the `L` (locale) flag, so output never depends on a node's locale.
  *
  *  The content never fails the action. A malformed format string, a format spec that does not fit its argument,
- *  truncated, trailing or unknown arguments, a format string above 64 KiB, more than 128 arguments, `bytes`
- *  arguments above 32 KiB in total, a width or precision above 1024, more than 64 KiB of text quoted with a precision
- *  (`{:.8?}`, each field counting its argument in full), or output past 64 KiB print what was formatted so far
- *  followed by a `<print_fmt error: REASON>` marker. With console output off the host skips the formatting entirely.
+ *  truncated or unknown arguments, a format string above 4 KiB, more than 128 arguments, `bytes` arguments above 2 KiB
+ *  in total, a width or precision above 1024, more than 4 KiB of text quoted with a precision (`{:.8?}`, each field
+ *  counting its whole argument up to 4 KiB), or output past 4 KiB print what was formatted so far followed by a
+ *  `<print_fmt error: REASON>` marker, 4 KiB together. With console output off the host skips the formatting entirely.
  *
  *  C++ contracts should use `sysio::print_fmt` (`<sysio/print.hpp>`), which checks the format string against its
  *  arguments at compile time and packs them.
