@@ -36,24 +36,27 @@ set_property(TEST toolchain_tests PROPERTY LABELS toolchain_tests)
 # Native modules use the host compiler and do not need ENABLE_NATIVE_COMPILER's
 # native archives. Reset the nested cache so compiler/generator changes cannot
 # discard the selected CDT package or reuse an incompatible build directory.
-add_test(NAME native_contract_types_setup
-   COMMAND ${CMAKE_COMMAND} -E rm -rf ${CMAKE_CURRENT_BINARY_DIR}/native_contract_types)
-set_tests_properties(native_contract_types_setup PROPERTIES
-   FIXTURES_SETUP native_contract_types
-   LABELS toolchain_tests)
-add_test(NAME native_contract_types_tests
-   COMMAND ${CMAKE_CTEST_COMMAND} --build-and-test
-      ${CMAKE_CURRENT_SOURCE_DIR}/native_contract_types
-      ${CMAKE_CURRENT_BINARY_DIR}/native_contract_types
-      --build-generator "${CMAKE_GENERATOR}"
-      --build-options
-         -Dcdt_DIR=${CMAKE_BINARY_DIR}/lib/cmake/cdt
-         -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}
-         -DCDT_CONTRACT_INCLUDE_PATH=${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/include
-)
-set_tests_properties(native_contract_types_tests PROPERTIES
-   FIXTURES_REQUIRED native_contract_types
-   LABELS toolchain_tests)
+foreach(_native_project native_contract_types native_contract_dispatch)
+   add_test(NAME ${_native_project}_setup
+      COMMAND ${CMAKE_COMMAND} -E rm -rf ${CMAKE_CURRENT_BINARY_DIR}/${_native_project})
+   set_tests_properties(${_native_project}_setup PROPERTIES
+      FIXTURES_SETUP ${_native_project}
+      LABELS toolchain_tests)
+   add_test(NAME ${_native_project}_tests
+      COMMAND ${CMAKE_CTEST_COMMAND} --build-and-test
+         ${CMAKE_CURRENT_SOURCE_DIR}/${_native_project}
+         ${CMAKE_CURRENT_BINARY_DIR}/${_native_project}
+         --build-generator "${CMAKE_GENERATOR}"
+         --build-options
+            -Dcdt_DIR=${CMAKE_BINARY_DIR}/lib/cmake/cdt
+            -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}
+            -DCDT_CONTRACT_INCLUDE_PATH=${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/include
+         --test-command ${CMAKE_CTEST_COMMAND} --output-on-failure
+   )
+   set_tests_properties(${_native_project}_tests PROPERTIES
+      FIXTURES_REQUIRED ${_native_project}
+      LABELS toolchain_tests)
+endforeach()
 
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/unit/version_tests.sh ${CMAKE_BINARY_DIR}/tests/unit/version_tests.sh COPYONLY)
 add_test(NAME version_tests COMMAND ${CMAKE_BINARY_DIR}/tests/unit/version_tests.sh "${VERSION_FULL}" WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
