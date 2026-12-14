@@ -10,6 +10,10 @@ public:
    [[sysio::action]]
    void poke(sysio::name from);
 
+   /// Returns its argument.
+   [[sysio::action]]
+   sysio::name echo(sysio::name from) const;
+
    /// Reads only the first of the notified action's fields.
    [[sysio::on_notify("alice::transfer")]]
    void onalicetransfer(sysio::name from);
@@ -19,5 +23,5 @@ public:
 
    /// Reads none of the notified action's fields.
    [[sysio::on_notify("alice::settle")]]
-   void onsettle();
+   void onsettle() const;
 };

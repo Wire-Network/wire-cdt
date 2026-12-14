@@ -33,14 +33,16 @@ constexpr uint64_t alice    = encode("alice");
 constexpr uint64_t bob      = encode("bob");
 constexpr uint64_t carol    = encode("carol");
 
-/// The action data: the `from` field every handler that takes an argument reads, and one more field.
-constexpr std::array<uint64_t, 2> two_fields = {carol, 7};
-/// The size of action data holding only `from`.
-constexpr std::size_t one_field_size = sizeof(uint64_t);
+/// The action data: the `from` field every handler that takes an argument reads, and 127 more fields.
+constexpr std::array<uint64_t, 128> fields = {carol, 7};
+constexpr std::size_t one_field_size  = sizeof(uint64_t);
+constexpr std::size_t two_fields_size = 2 * sizeof(uint64_t);
 
-std::size_t           data_size = 0;    ///< bytes of `two_fields` the current action has
-std::vector<uint64_t> reported;         ///< the names the handlers passed to `require_recipient`
-unsigned              inline_count = 0; ///< inline actions sent
+std::size_t           data_size = 0;        ///< bytes of `fields` the current action has
+std::vector<uint64_t> reported;             ///< the names the handlers passed to `require_recipient`
+bool                  fail_reports = false; ///< whether `require_recipient` fails the action
+std::vector<char>     returned;             ///< the value the last action returned
+unsigned              inline_count = 0;     ///< inline actions sent
 
 /// What a failed contract assertion throws, through the module's frames.
 struct assertion_failure : std::runtime_error {
@@ -56,12 +58,18 @@ uint32_t action_data_size() {
 }
 
 uint32_t read_action_data(void* msg, uint32_t len) {
-   std::memcpy(msg, two_fields.data(), len);
+   std::memcpy(msg, fields.data(), len);
    return len;
 }
 
 void require_recipient(uint64_t name) {
+   if (fail_reports)
+      throw assertion_failure("require_recipient");
    reported.push_back(name);
+}
+
+void set_action_return_value(void* value, std::size_t size) {
+   returned.assign(static_cast<const char*>(value), static_cast<const char*>(value) + size);
 }
 
 void send_inline(char*, std::size_t) {
@@ -98,7 +106,7 @@ void expect(bool ok, std::string_view what) {
    }
 }
 
-/// Applies `code::action` with the first `size` bytes of `two_fields` and checks what the handlers reported.
+/// Applies `code::action` with the first `size` bytes of `fields` and checks what the handlers reported.
 void expect_reported(apply_fn apply, uint64_t code, std::string_view action, std::size_t size,
                      const std::vector<uint64_t>& expected, std::string_view what) {
    reported.clear();
@@ -107,11 +115,11 @@ void expect_reported(apply_fn apply, uint64_t code, std::string_view action, std
    expect(reported == expected, what);
 }
 
-/// Applies the listener's own `action` with the first `size` bytes of `two_fields` and checks that it fails.
-void expect_rejected(apply_fn apply, std::string_view action, std::size_t size, std::string_view what) {
+/// Applies `code::action` with the first `size` bytes of `fields` and checks that it fails.
+void expect_rejected(apply_fn apply, uint64_t code, std::string_view action, std::size_t size, std::string_view what) {
    data_size = size;
    try {
-      apply(listener, listener, encode(action));
+      apply(listener, code, encode(action));
       expect(false, what);
    } catch (const assertion_failure&) {
    }
@@ -138,18 +146,30 @@ int main(int argc, char** argv) {
 
    expect_reported(apply, listener, "poke", one_field_size, {encode("poke"), carol}, "an action reaches its handler");
    expect(inline_count == 1, "an action sends another contract's action");
-   expect_rejected(apply, "poke", sizeof(two_fields), "an action rejects data left after its arguments");
-   expect_rejected(apply, "transfer", one_field_size, "a notification handler is not an action of the contract");
+   expect_reported(apply, listener, "echo", one_field_size, {}, "a const action reaches its handler");
+   expect(returned.size() == sizeof(carol) && std::memcmp(returned.data(), &carol, sizeof(carol)) == 0,
+          "an action returns its handler's value");
+   expect_rejected(apply, listener, "poke", two_fields_size, "an action rejects data left after its arguments");
+   expect_rejected(apply, listener, "transfer", one_field_size,
+                   "a notification handler is not an action of the contract");
 
-   expect_reported(apply, alice, "transfer", sizeof(two_fields), {encode("onalice"), carol},
+   expect_reported(apply, alice, "transfer", two_fields_size, {encode("onalice"), carol},
                    "a named contract's notification reaches its own handler, not the any-contract one");
-   expect_reported(apply, bob, "transfer", sizeof(two_fields), {encode("onany"), carol},
+   expect_reported(apply, bob, "transfer", two_fields_size, {encode("onany"), carol},
                    "another contract's notification reaches the any-contract handler");
-   expect_reported(apply, alice, "settle", sizeof(two_fields), {encode("onsettle")},
+   expect_reported(apply, alice, "settle", two_fields_size, {encode("onsettle")},
                    "a handler without arguments receives its notification");
-   expect_reported(apply, bob, "settle", sizeof(two_fields), {}, "no handler takes settle from another contract");
+   expect_reported(apply, bob, "settle", two_fields_size, {}, "no handler takes settle from another contract");
    expect_reported(apply, alice, "poke", one_field_size, {}, "another contract's poke is not the contract's action");
    expect_reported(apply, alice, "unknown", one_field_size, {}, "a notification without a handler does nothing");
+
+   // A failure frees the action data. Repeated, because LeakSanitizer overlooks a block that a stale pointer on the
+   // stack still reaches.
+   fail_reports = true;
+   for (int i = 0; i < 10; ++i) {
+      expect_rejected(apply, alice, "settle", sizeof(fields), "a notification fails with its handler");
+      expect_rejected(apply, listener, "poke", sizeof(fields), "an action fails while its arguments are unpacked");
+   }
 
    return failures == 0 ? 0 : 1;
 }

@@ -13,6 +13,10 @@ void listener::poke(name from) {
    other::ping_action("other"_n, permission_level{get_self(), "active"_n}).send();
 }
 
+name listener::echo(name from) const {
+   return from;
+}
+
 void listener::onalicetransfer(name from) {
    require_recipient("onalice"_n, from);
 }
@@ -21,6 +25,6 @@ void listener::ontransfer(name from) {
    require_recipient("onany"_n, from);
 }
 
-void listener::onsettle() {
+void listener::onsettle() const {
    require_recipient("onsettle"_n);
 }

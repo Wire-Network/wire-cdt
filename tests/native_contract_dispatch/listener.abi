@@ -1,4 +1,7 @@
 {
    "____comment": "The part of an ABI that gen_native_dispatch.py reads.",
-   "actions": [{"name": "poke", "type": "poke", "ricardian_contract": ""}]
+   "actions": [
+      {"name": "echo", "type": "echo", "ricardian_contract": ""},
+      {"name": "poke", "type": "poke", "ricardian_contract": ""}
+   ]
 }

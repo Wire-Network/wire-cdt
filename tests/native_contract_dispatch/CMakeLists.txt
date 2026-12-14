@@ -30,5 +30,12 @@ add_executable(module_host module_host.cpp)
 set_target_properties(module_host PROPERTIES ENABLE_EXPORTS ON)
 target_link_libraries(module_host PRIVATE ${CMAKE_DL_LIBS})
 
+# Where the compiler has LeakSanitizer, memory a failed handler leaves behind fails the test.
+include(CheckLinkerFlag)
+check_linker_flag(CXX -fsanitize=leak HAVE_LEAK_SANITIZER)
+if(HAVE_LEAK_SANITIZER)
+   target_link_options(module_host PRIVATE -fsanitize=leak)
+endif()
+
 enable_testing()
 add_test(NAME dispatch COMMAND module_host $<TARGET_FILE:listener_native>)
