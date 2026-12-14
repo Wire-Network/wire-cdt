@@ -516,10 +516,13 @@ namespace sysio {
     *  host ignores the `L` (locale) flag.
     *
     *  A call takes at most 128 arguments and prints at most 4 KiB: longer output is cut and ends with an error marker.
-    *  It prints only the marker for a format string above 4 KiB, `bytes` arguments above 2 KiB in total, or fields that
-    *  quote more than 4 KiB of text with a precision (`{:.8?}`), each field counting its whole argument up to 4 KiB.
-    *  Some specs compile but also print the marker: `p`, a width or precision above 1024, and a dynamic one taken from
-    *  a `bool`, `char` or 128-bit integer.
+    *  It prints only the marker for a format string above 4 KiB or `bytes` arguments above 2 KiB in total. Fields with
+    *  a precision share a limit of 4 KiB per call: a floating-point field counts its precision (`{:.17}` counts 17),
+    *  and a field that quotes text (`{:.8?}`) counts its whole argument, up to 4 KiB. Some specs compile but also print
+    *  the marker: `p`, a width or precision above 1024, a dynamic one taken from a `bool`, `char` or 128-bit integer,
+    *  and a fill that is not valid UTF-8.
+    *
+    *  `{:c}` prints an integer as its low byte. An `f128` prints as a `double`.
     *
     *  The argument types are those `print_arg_traits` describes: integers up to 128 bits, `float`, `double`,
     *  `long double`, `bool`, `char`, strings (`std::string`, `std::string_view`, `const char*`, `char` arrays),
@@ -607,6 +610,9 @@ namespace sysio {
     *  When every argument is a `print_fmt` argument this is one `print_fmt` call with a `"{}{}..."` format string
     *  built at compile time. Otherwise each argument prints on its own: a `print_fmt` argument through `print_fmt`,
     *  any other type through its `print()` member or the `print(value)` function in its namespace.
+    *
+    *  Text that is known at compile time costs least in the format string: `print_fmt( "done: {}", count )` packs only
+    *  `count`, where `print( "done: ", count )` also copies the text into the arguments.
     *
     *  @ingroup console
     *  @param first - the first value to print

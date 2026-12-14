@@ -11,8 +11,11 @@ extern "C" {
  *
  *  Points are affine little-endian: a G1 point is 96 bytes, a G2 point 192, a scalar 32, an Fp element 48, a
  *  pairing result (Fp12) 576. Every size is exact; any other size fails the action. A call that can meet invalid
- *  input (a point not on the curve or not in the subgroup, an element not in the field) returns -1 for it and
- *  0 on success; `res` is meaningful only on success.
+ *  input (a point not on the curve, an element not in the field) returns -1 for it and 0 on success; `res` is written
+ *  only on success.
+ *
+ *  All zeros are the point at infinity, which is a valid point. Only `bls_pairing` checks that points are in the
+ *  r-order subgroup; the additions and weighted sums take any point on the curve.
  */
 
 /// G1 point addition: `res = op1 + op2`. 96/96/96 bytes.
@@ -47,7 +50,8 @@ int32_t bls_g2_weighted_sum(const char* points, uint32_t points_len, const char*
  *  Pairing: `res = prod(e(g1_points[i], g2_points[i]))`.
  *
  *  The pair count is `n = g1_points_len / 96`; `n` must be at least 1, `g1_points_len` exactly `n * 96`,
- *  `g2_points_len` exactly `n * 192` and `res_len` 576, else the action fails.
+ *  `g2_points_len` exactly `n * 192` and `res_len` 576, else the action fails. A point outside the r-order subgroup is
+ *  invalid.
  */
 __attribute__((sysio_wasm_import))
 int32_t bls_pairing(const char* g1_points, uint32_t g1_points_len, const char* g2_points, uint32_t g2_points_len,

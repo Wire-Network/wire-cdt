@@ -173,6 +173,18 @@ SYSIO_TEST_BEGIN(bls_verify_pairing_contract_test)
 
    CHECK_EQUAL( sysio::bls_pop_verify( pubkey, proof ), false )
    CHECK_EQUAL( sysio::bls_signature_verify( pubkey, proof, "message" ), false )
+
+   // --- the all-zero key, the point at infinity, is refused without a pairing.
+   bool paired = false;
+   intrinsics::set_intrinsic<intrinsics::bls_pairing>(
+      [&]( const char*, uint32_t, const char*, uint32_t, char* res, uint32_t ) -> int32_t {
+         paired = true;
+         std::memcpy( res, sysio::detail::GT_ONE.data(), sysio::detail::GT_ONE.size() );
+         return 0;
+      } );
+   CHECK_EQUAL( sysio::bls_pop_verify( sysio::bls_g1{}, proof ), false )
+   CHECK_EQUAL( sysio::bls_signature_verify( sysio::bls_g1{}, proof, "message" ), false )
+   CHECK_EQUAL( paired, false )
 SYSIO_TEST_END
 
 // The BLS weighted sums pass no point count: the host derives it from the spans, which must cover `num` points
@@ -240,7 +252,7 @@ SYSIO_TEST_BEGIN(k1_recover_uncompressed_test)
 SYSIO_TEST_END
 
 // Argument order and return values of the crypto extension wrappers after the pre-launch ABI change: k1_recover takes
-// the digest first, alt_bn128_pair returns the host's 1 / 0 / -1 unchanged, blake2_f and blake2b_256 return nothing.
+// the digest first, alt_bn128_pair returns the host's 0 / 1 / -1 unchanged, blake2_f and blake2b_256 return nothing.
 SYSIO_TEST_BEGIN(crypto_ext_wrapper_order_test)
    const std::array<char, 32> digest{ 'd' };
    const std::array<char, 65> sig{ 's' };
@@ -257,7 +269,7 @@ SYSIO_TEST_BEGIN(crypto_ext_wrapper_order_test)
       } );
    CHECK_EQUAL( sysio::k1_recover( digest.data(), digest.size(), sig.data(), sig.size(), pub.data(), pub.size() ), 0 )
 
-   for ( int32_t host_result : { 1, 0, -1 } ) {
+   for ( int32_t host_result : { 0, 1, -1 } ) {
       intrinsics::set_intrinsic<intrinsics::alt_bn128_pair>(
          [host_result]( const char*, uint32_t ) -> int32_t { return host_result; } );
       const char pairs[192] = {};

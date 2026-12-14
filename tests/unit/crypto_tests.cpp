@@ -525,7 +525,7 @@ SYSIO_TEST_BEGIN(ed25519_verify_test)
    const std::array<char, signature_size> signature{};
    const std::array<char, key_size> key{};
    const char binary[] = {'a', '\0', static_cast<char>(0xff)};
-   const sysio::ed25519_signature_view entry{signature, key, binary};
+   const sysio::ed25519_signature_view entry{binary, signature, key};
    const auto previous = intrinsics::get_intrinsic<intrinsics::ed25519_verify>();
    uint32_t calls = 0;
    uint32_t fail_at = 0;

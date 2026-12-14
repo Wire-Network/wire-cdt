@@ -966,7 +966,7 @@ struct generation_utils {
       {
          "set_resource_limits",
          "set_wasm_parameters_packed",
-         "set_resource_limit",
+         "preactivate_feature",
          "set_proposed_producers",
          "set_parameters_packed",
          "set_privileged",

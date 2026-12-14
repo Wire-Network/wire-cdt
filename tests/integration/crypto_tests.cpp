@@ -133,7 +133,7 @@ BOOST_FIXTURE_TEST_CASE( bn128_pair_tests, crypto_primitives_tester ) try {
       ("g1_b_y", "11d7511c78158de484232fc68daf8a45cf217d1c2fae693ff5871e8752d73b21")
       ("g2_b_x", "198e9393920d483a7260bfb731fb5d25f1aa493335a9e71297e485b7aef312c21800deef121f1e76426a00665e5c4479674322d4f75edadd46debd5cd992f6ed")
       ("g2_b_y", "090689d0585ff075ec9e99ad690c3395bc4b313370b38ef355acdadcd122975b12c85ea5db8c6deb4aab71808dcb408fe3d1e7690c43d37b4ce6cc0166fa7daa")
-      ("expected", 1)); // the pairing check holds
+      ("expected", 0)); // the pairing check holds
 } FC_LOG_AND_RETHROW()
 
 // Test G1 and G2 constructed from serialized points
@@ -143,7 +143,7 @@ BOOST_FIXTURE_TEST_CASE( bn128_serialized_point_tests, crypto_primitives_tester 
       ("g2a", "2e89718ad33c8bed92e210e81d1853435399a271913a6520736a4729cf0d51eb01a9e2ffa2e92599b68e44de5bcf354fa2642bd4f26b259daa6f7ce3ed57aeb314a9a87b789a58af499b314e13c3d65bede56c07ea2d418d6874857b70763713178fb49a2d6cd347dc58973ff49613a20757d0fcc22079f9abd10c3baee24590")
       ("g1b", "1b9e027bd5cfc2cb5db82d4dc9677ac795ec500ecd47deee3b5da006d6d049b811d7511c78158de484232fc68daf8a45cf217d1c2fae693ff5871e8752d73b21")
       ("g2b", "198e9393920d483a7260bfb731fb5d25f1aa493335a9e71297e485b7aef312c21800deef121f1e76426a00665e5c4479674322d4f75edadd46debd5cd992f6ed090689d0585ff075ec9e99ad690c3395bc4b313370b38ef355acdadcd122975b12c85ea5db8c6deb4aab71808dcb408fe3d1e7690c43d37b4ce6cc0166fa7daa")
-      ("expected", 1)); // the pairing check holds
+      ("expected", 0)); // the pairing check holds
 } FC_LOG_AND_RETHROW()
 
 BOOST_FIXTURE_TEST_CASE( modexp_tests, crypto_primitives_tester ) try {

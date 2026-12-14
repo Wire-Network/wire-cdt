@@ -30,7 +30,7 @@ extern "C" {
   *
   *  @code
   *  capi_name producers[21];
-  *  uint32_t bytes_populated = get_active_producers(producers, sizeof(capi_name)*21);
+  *  uint32_t producers_size = get_active_producers(producers, sizeof(capi_name)*21); // the full size, in bytes
   *  @endcode
   */
 __attribute__((sysio_wasm_import))

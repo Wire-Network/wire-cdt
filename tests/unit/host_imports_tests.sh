@@ -1,9 +1,10 @@
 #!/bin/bash
 # Pins the pre-launch host interface on the CDT side: no CDT-built contract imports one of the 22 host functions the
-# chain removed, and a contract that prints imports print_fmt and nothing else for console output.
+# chain removed, a contract that prints imports print_fmt and nothing else for console output, and cdt.imports lists the
+# chain's host functions.
 #
 # The removed names keep two lives inside the CDT, both of which this guards:
-#   - cdt.imports (the link allow-list for undeclared calls) must no longer list them, and must list print_fmt;
+#   - cdt.imports (the link allow-list for undeclared calls) must no longer list them;
 #   - libc and libc++ code compiled into a contract (printf, abort, the pure-virtual handler) still calls the old
 #     names prints_l, abort and sysio_assert, which sysiolib now defines, so they resolve inside the contract.
 # A contract exercising all of those is built and its imports checked; then every test contract the CDTWasmTests
@@ -25,6 +26,24 @@ readonly REMOVED=(publication_time transaction_size expiration tapos_block_num t
                   set_proposed_producers_ex get_blockchain_parameters_packed set_blockchain_parameters_packed memcmp
                   sysio_assert abort prints prints_l printi printui printi128 printui128 printsf printdf printqf
                   printn printhex)
+
+# Every host function of the chain: wire-sysio's genesis intrinsics.
+readonly HOST_FUNCTIONS=(action_data_size alt_bn128_add alt_bn128_mul alt_bn128_pair assert_recover_key
+                         assert_ripemd160 assert_sha1 assert_sha256 assert_sha512 blake2_f blake2b_256 bls_fp_exp
+                         bls_fp_mod bls_fp_mul bls_g1_add bls_g1_map bls_g1_weighted_sum bls_g2_add bls_g2_map
+                         bls_g2_weighted_sum bls_pairing check_permission_authorization
+                         check_transaction_authorization current_receiver current_time ed25519_verify get_action
+                         get_active_producers get_block_num get_code_hash get_parameters_packed
+                         get_permission_lower_bound get_ram_usage get_resource_limits get_sender
+                         get_wasm_parameters_packed has_auth is_account is_feature_activated is_privileged
+                         k1_recover kv_erase kv_get kv_idx_create kv_idx_destroy kv_idx_erase kv_idx_find
+                         kv_idx_lower_bound kv_idx_next kv_idx_prev kv_idx_read kv_idx_store kv_idx_update
+                         kv_it_create kv_it_destroy kv_it_lower_bound kv_it_next kv_it_prev kv_it_read kv_set memcpy
+                         memmove memset mod_exp preactivate_feature print_fmt read_action_data read_transaction
+                         recover_key require_auth require_auth2 require_recipient ripemd160 send_inline
+                         set_action_return_value set_finalizers set_parameters_packed set_privileged
+                         set_proposed_producers set_resource_limits set_wasm_parameters_packed sha1 sha256 sha3
+                         sha512 sysio_assert_code sysio_assert_message sysio_exit)
 
 # Prints a wasm module's env import names, one per line. Fails if the module cannot be read.
 imports_of() {
@@ -56,9 +75,12 @@ echo "=== Host Import Tests ==="
 # --- the allow-list ---
 IMPORTS_FILE="${BUILD_DIR}/cdt.imports"
 check_no_removed "cdt.imports lists none of the removed host functions" < "$IMPORTS_FILE"
-for name in print_fmt get_parameters_packed set_parameters_packed; do
-    if grep -qx "$name" "$IMPORTS_FILE"; then pass "cdt.imports lists $name"; else fail "cdt.imports lists $name"; fi
-done
+if [ "$(sort "$IMPORTS_FILE")" = "$(printf '%s\n' "${HOST_FUNCTIONS[@]}" | sort)" ]; then
+    pass "cdt.imports lists exactly the chain's ${#HOST_FUNCTIONS[@]} host functions"
+else
+    fail "cdt.imports lists exactly the chain's host functions"
+    diff <(printf '%s\n' "${HOST_FUNCTIONS[@]}" | sort) <(sort "$IMPORTS_FILE") | sed 's/^/      /' || true
+fi
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT

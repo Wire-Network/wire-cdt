@@ -79,8 +79,9 @@ void set_parameters_packed( const char* packed_parameters, uint32_t packed_param
  * Retrieve blockchain parameters by id
  *
  * `packed_parameter_ids` is `varuint32 count`, then `count` `varuint32` ids. The output has the
- * `set_parameters_packed` layout, one entry per known requested id. A `packed_parameters_size` of 0 copies nothing
- * and queries the size; a short buffer receives the prefix.
+ * `set_parameters_packed` layout, one entry per requested id. An unknown or duplicate id fails the action, also when
+ * only the size is queried. A `packed_parameters_size` of 0 copies nothing and queries the size; a short buffer
+ * receives the prefix.
  *
  * @param packed_parameter_ids - the packed ids to read. Trailing bytes fail the action.
  * @param packed_parameter_ids_size - size of `packed_parameter_ids`, in bytes

@@ -96,12 +96,12 @@ namespace {
    constexpr std::string_view error_suffix = ">";
 
    /// The chain's per-call limits.
-   constexpr std::size_t max_output_size  = 4 * 1024;
-   constexpr std::size_t max_format_size  = max_output_size;
-   constexpr std::size_t max_bytes_total  = max_output_size / 2; ///< all of a call's bytes arguments together
-   constexpr std::size_t max_quoted_total = max_output_size;     ///< text quoted with a precision, by field
-   constexpr std::size_t max_width        = 1024;                ///< of a width or a precision
-   constexpr std::size_t max_args         = sysio::print_detail::max_args;
+   constexpr std::size_t max_output_size     = 4 * 1024;
+   constexpr std::size_t max_format_size     = max_output_size;
+   constexpr std::size_t max_bytes_total     = max_output_size / 2; ///< all of a call's bytes arguments together
+   constexpr std::size_t max_precision_total = max_output_size;  ///< see format_limit_checker::add_precision_field
+   constexpr std::size_t max_width           = 1024;             ///< of a width or a precision
+   constexpr std::size_t max_args            = sysio::print_detail::max_args;
 
    /// Every tag, to decode a tag byte without casting an untrusted value to the enum.
    constexpr print_arg_tag all_tags[] = {
@@ -121,6 +121,7 @@ namespace {
       std::array<std::optional<uint64_t>, max_args> integers; ///< what a dynamic width or precision may use
       std::array<std::string, max_args>             texts;    ///< the text of the name and bytes arguments
       std::array<std::size_t, max_args>             text_sizes = {}; ///< bytes of text, up to the output limit
+      std::array<bool, max_args>                    is_float = {};
       std::size_t                                   count = 0;
 
       /// Adds an argument that prints as `text`, which has to outlive the call.
@@ -294,9 +295,11 @@ namespace {
                value = reader.read_le<unsigned __int128>();
                break;
             case print_arg_tag::f32:
+               args.is_float[args.count] = true;
                value = __builtin_bit_cast( float, reader.read_le<uint32_t>() );
                break;
             case print_arg_tag::f64:
+               args.is_float[args.count] = true;
                value = __builtin_bit_cast( double, reader.read_le<uint64_t>() );
                break;
             case print_arg_tag::f128: {
@@ -305,6 +308,7 @@ namespace {
                float128_t              v;
                static_assert( sizeof(v) == sizeof(bits) );
                std::memcpy( &v, &bits, sizeof(v) );
+               args.is_float[args.count] = true;
                value = from_softfloat64( f128_to_f64( v ) );
                break;
             }
@@ -339,8 +343,8 @@ namespace {
       }
    }
 
-   /// Refuses a width or precision above max_width and too much text quoted with a precision, and drops the locale flag
-   /// `L`, reading the replacement fields with the std::format grammar. fmt checks the rest.
+   /// Refuses a width or precision above max_width and too much work for fields with a precision, and drops the locale
+   /// flag `L`, reading the replacement fields with the std::format grammar. fmt checks the rest.
    class format_limit_checker {
     public:
       format_limit_checker( std::string_view fmt, print_call& call ) : fmt( fmt ), call( call ), args( call.args ) {}
@@ -405,19 +409,32 @@ namespace {
       /// Reads an optional argument id; without one, takes the next automatic one.
       std::size_t arg_id() { return at_digit() ? number() : next_automatic++; }
 
-      /// Checks a width or precision: a number, or `{id}` naming an integer argument.
-      void width_or_precision() {
-         if ( peek() != '{' ) {
-            number();
-            return;
-         }
+      /// Checks a width or precision, a number or `{id}` naming an integer argument, and returns its value.
+      std::size_t width_or_precision() {
+         if ( peek() != '{' )
+            return number();
          take();
          const std::size_t id = arg_id();
-         if ( peek() != '}' )
-            return fail( "unterminated dynamic width or precision" );
+         if ( peek() != '}' ) {
+            fail( "unterminated dynamic width or precision" );
+            return 0;
+         }
          take();
-         if ( id >= args.count || !args.integers[id] || *args.integers[id] > max_width )
+         if ( id >= args.count || !args.integers[id] || *args.integers[id] > max_width ) {
             fail( sysio_fmt::format( "dynamic width or precision must be an integer in [0, {}]", max_width ) );
+            return 0;
+         }
+         return *args.integers[id];
+      }
+
+      /// Counts what fmt computes for a field with a precision before the precision cuts it: all of a quoted text, and
+      /// the digits of a floating-point number. Such fields share one limit per call.
+      void add_precision_field( std::size_t id, std::size_t precision, bool quoted ) {
+         if ( id >= args.count )
+            return;
+         precision_total += quoted ? args.text_sizes[id] : args.is_float[id] ? precision : 0;
+         if ( precision_total > max_precision_total )
+            fail( sysio_fmt::format( "fields with a precision above {} bytes in total", max_precision_total ) );
       }
 
       /// Bytes in the UTF-8 character at the next position, from the top bits of its lead byte.
@@ -460,21 +477,18 @@ namespace {
          if ( peek() == '0' )
             take();
          width_or_precision();
-         const bool has_precision = peek() == '.';
+         const bool  has_precision = peek() == '.';
+         std::size_t precision     = 0;
          if ( has_precision ) {
             take();
             if ( peek() != '{' && !at_digit() )
                return fail( "expected a precision after '.'" );
-            width_or_precision();
+            precision = width_or_precision();
          }
          if ( peek() == 'L' )
             ++pos; // dropped
-         if ( has_precision && peek() == '?' && id < args.count ) {
-            quoted_total += args.text_sizes[id];
-            if ( quoted_total > max_quoted_total )
-               return fail( sysio_fmt::format( "text quoted with a precision above {} bytes in total",
-                                               max_quoted_total ) );
-         }
+         if ( has_precision )
+            add_precision_field( id, precision, peek() == '?' );
          if ( at( type_chars ) )
             take();
          if ( peek() != '}' )
@@ -486,9 +500,9 @@ namespace {
       print_call&      call;
       const arg_list&  args;
       std::string      checked; ///< the part read so far, without `L` flags
-      std::size_t      pos            = 0;
-      std::size_t      next_automatic = 0;
-      std::size_t      quoted_total   = 0; ///< bytes of text quoted with a precision so far, by field
+      std::size_t      pos             = 0;
+      std::size_t      next_automatic  = 0;
+      std::size_t      precision_total = 0; ///< see add_precision_field
    };
 
    /// Formats into `call.out`. fmt reports an error while it reads a field, and then leave_fmt jumps back here: at that

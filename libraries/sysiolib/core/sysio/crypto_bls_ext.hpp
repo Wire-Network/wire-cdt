@@ -265,8 +265,9 @@ namespace sysio {
         );
     }
 
-    /// Pairing of `num` G1/G2 pairs: `res = prod(e(g1_points[i], g2_points[i]))`. Returns -1 for an invalid point
-    /// or for `num == 0` (which never reaches the host, where it would fail the action), else 0.
+    /// Pairing of `num` G1/G2 pairs: `res = prod(e(g1_points[i], g2_points[i]))`. Returns -1 for an invalid point,
+    /// which here includes one outside the r-order subgroup, or for `num == 0` (which never reaches the host, where it
+    /// would fail the action), else 0.
     inline int32_t bls_pairing(const bls_g1 g1_points[], const bls_g2 g2_points[], const uint32_t num, bls_gt& res) {
         if (num == 0)
            return return_code::failure;
@@ -471,6 +472,11 @@ namespace detail {
     inline bool bls_pop_verify(const bls_g1& pubkey, const bls_g2& signature_proof) {
         using namespace detail;
 
+        // The point at infinity pairs to one with anything, so it would verify with an all-zero proof.
+        if (pubkey == bls_g1{}) {
+            return false;
+        }
+
         bls_g1 g1_points[2] = {{0}, {0}};
         bls_g2 g2_points[2] = {{0}, {0}};
 
@@ -480,7 +486,7 @@ namespace detail {
         std::memcpy(g1_points[1].data(), pubkey.data(), pubkey.size());
         g2_fromMessage(pubkey, POP_CIPHERSUITE_ID, g2_points[1]);
 
-        // bls_pairing rejects a point that is not on the curve, and returns without writing res.
+        // bls_pairing rejects a point that is not on the curve or not in the subgroup, and returns without writing res.
         // Reading res without checking that compares whatever the buffer already held, so a key
         // the host refused to deserialize is accepted or rejected by accident.
         bls_gt r{};
@@ -493,6 +499,11 @@ namespace detail {
 
     // pubkey and signature are assumed to be in RAW affine little-endian bytes
     inline bool bls_signature_verify(const bls_g1& pubkey, const bls_g2& signature_proof, const std::string& msg) {
+        // See bls_pop_verify: the point at infinity is not a key.
+        if (pubkey == bls_g1{}) {
+            return false;
+        }
+
         bls_g1 g1_points[2] = {{0}, {0}};
         bls_g2 g2_points[2] = {{0}, {0}};
 

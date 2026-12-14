@@ -162,7 +162,7 @@ namespace sysio {
 
        using VersionType = decltype(code_hash_result::struct_version);
        const VersionType STRUCT_VERSION = 0;
-       auto response_size =
+       size_t response_size =
            internal_use_do_not_use::get_code_hash(account.value, STRUCT_VERSION, struct_buffer, struct_buffer_size);
        // Safety check: in this case, response size should never exceed our buffer, but just in case...
        bool buffer_on_heap = false;
@@ -175,6 +175,7 @@ namespace sysio {
            } else {
                struct_buffer = (char*)alloca(response_size);
            }
+           struct_buffer_size = response_size;
            internal_use_do_not_use::get_code_hash(account.value, STRUCT_VERSION, struct_buffer, struct_buffer_size);
        }
 

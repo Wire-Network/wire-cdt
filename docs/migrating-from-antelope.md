@@ -680,7 +680,7 @@ Antelope; what changed is only *who* the payment lands on by default.
 | `prints`, `prints_l`, `printi`, `printui`, `printi128`, `printui128`, `printsf`, `printdf`, `printqf`, `printn`, `printhex` | `sysio::print_fmt`, or `sysio::print`, which keeps its meaning; see [Printing](#printing). C `printf` and `puts` still work. |
 | `sysio_assert(test, msg)` | `sysio::check(test, msg)`. The C API keeps `sysio_assert_message(msg, len)` and `sysio_assert_code(code)`, which take no condition and always abort. |
 | `abort` | Nothing to do: CDT's libc provides `abort()`, which fails the action with `abort() called`. |
-| `memcmp` | Nothing to do: CDT's libc provides it. |
+| `memcmp` | CDT's libc provides it. Only the sign of its result is defined: it returns the difference of the first bytes that differ, where the host function returned -1, 0 or 1. |
 | `publication_time` | No equivalent: it was the current block's time. Use `current_time_point()`. |
 | `transaction_size`, `expiration`, `tapos_block_num`, `tapos_block_prefix` | `read_transaction` returns the packed transaction; unpack its `sysio::transaction_header` for the expiration and TAPOS fields. |
 | `set_proposed_producers_ex` | `set_proposed_producers`, which now takes the packed `producer_authority` schedule. Convert a legacy `producer_key` schedule with `sysio::to_producer_authorities`. |
@@ -718,7 +718,8 @@ call is the size query. The C API headers carry the exact signatures; the change
 | `ed25519_verify` | Message first: `ed25519_verify(msg, msg_len, sig, 64, pub, 32)`; the C++ span wrapper is `ed25519_verify(message, signature, public_key)`. |
 | `blake2_f`, `blake2b_256`, `bls_fp_mod` | Return nothing; a wrong size fails the action. |
 | `bls_g1_weighted_sum`, `bls_g2_weighted_sum`, `bls_pairing` | No count argument: the host derives it from the spans. |
-| `alt_bn128_pair` | Returns 1 if the pairing check holds, 0 if it does not, -1 for an invalid point. |
+| `alt_bn128_add`, `alt_bn128_mul`, `alt_bn128_pair` | A wrong size fails the action. The results are unchanged: 0 on success, -1 for an invalid point, and 1 from `alt_bn128_pair` if the pairing check does not hold. |
+| `bls_pairing` | Also returns -1 for a point outside the r-order subgroup. |
 | `sysio::blockchain_parameters` | Drops `max_transaction_delay`, as the chain's configuration does. |
 
 ### Unchanged

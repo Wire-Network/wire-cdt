@@ -56,15 +56,15 @@ bool verify_pair(const char* message, uint32_t message_size,
                  const std::array<char, signature_size>& second_signature,
                  const std::array<char, public_key_size>& second_key) {
    const std::array<sysio::ed25519_signature_view, 2> entries{{
-      {first_signature, first_key, {message, message_size}},
-      {second_signature, second_key, {message, message_size}}
+      {{message, message_size}, first_signature, first_key},
+      {{message, message_size}, second_signature, second_key}
    }};
    return sysio::ed25519_verify_batch(entries) == verification_success;
 }
 ```
 
-Each view holds three `std::span<const char>` members: `signature`, `public_key`,
-and `message`. Arrays and vectors convert directly, including on 64-bit native builds.
+Each view holds three `std::span<const char>` members: `message`, `signature`,
+and `public_key`. Arrays and vectors convert directly, including on 64-bit native builds.
 The views and referenced buffers must remain readable for the call's duration.
 The helper does not allocate, copy, or pack their contents. Repeated messages,
 keys, and signatures are permitted. Membership, signer uniqueness, weights,

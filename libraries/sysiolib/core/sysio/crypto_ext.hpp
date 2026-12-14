@@ -94,19 +94,20 @@ namespace sysio {
    }
 
    /**
-    * Borrowed buffers for one independent Ed25519 verification. No packing or allocation is required.
+    * Borrowed buffers for one independent Ed25519 verification, in the order `ed25519_verify` takes them. No packing or
+    * allocation is required.
     * All buffers must remain readable until ed25519_verify_batch returns; messages and keys may repeat.
     */
    struct ed25519_signature_view {
+      std::span<const char> message;
       std::span<const char> signature;
       std::span<const char> public_key;
-      std::span<const char> message;
    };
 
    /**
     * Verify independent signatures in a WASM loop, stopping at the first failure.
     * This is not randomized or cofactored batch verification: each entry uses ed25519_verify's rules.
-    * @param entries Borrowed signature, key, and message views. An empty span returns -1.
+    * @param entries Borrowed message, signature, and key views. An empty span returns -1.
     * @return 0 if every signature verifies, otherwise -1. Transaction aborts propagate unchanged.
     * @note Does not copy messages, signatures, or keys. The runtime can enforce deadlines between calls.
     * @ingroup crypto
@@ -329,7 +330,7 @@ namespace sysio {
     *
     *  @ingroup crypto
     *  @param pairs - g1 and g2 pairs
-    *  @return 1 if the pairing check holds, 0 if it does not, -1 for an invalid point
+    *  @return 0 if the pairing check holds, which it does for no pairs, 1 if it does not, -1 for an invalid point
     */
    template <typename G1_T, typename G2_T>
    inline int32_t alt_bn128_pair( const std::vector<std::pair<G1_T, G2_T>>& pairs ) {
@@ -349,7 +350,7 @@ namespace sysio {
     *  @ingroup crypto
     *  @param pairs - g1 and g2 pairs
     *  @param pairs_len - size of pairs; must be a multiple of 192, or the action fails
-    *  @return 1 if the pairing check holds, 0 if it does not, -1 for an invalid point
+    *  @return 0 if the pairing check holds, which it does for no pairs, 1 if it does not, -1 for an invalid point
     */
    inline int32_t alt_bn128_pair( const char* pairs, uint32_t pairs_len ) {
       return internal_use_do_not_use::alt_bn128_pair( pairs, pairs_len );

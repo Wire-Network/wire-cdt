@@ -448,14 +448,27 @@ SYSIO_TEST_BEGIN(native_bad_args_test)
       for ( int i = 0; i < 64; ++i ) { format += "{0:.2?}"; text += "\"w"; }
       CHECK_EQUAL( format_print_fmt( format, arg ), text )
       CHECK_EQUAL( format_print_fmt( format + "{0:.2?}", arg ),
-                   "<print_fmt error: text quoted with a precision above 4096 bytes in total>" )
+                   "<print_fmt error: fields with a precision above 4096 bytes in total>" )
       CHECK_EQUAL( format_print_fmt( format + "{0:.2}", arg ), text + "ww" )
       // A text longer than the output limit counts as 4 KiB, so one field can still quote its start.
       // 5000 = varuint32 0x88 0x27.
       const std::string longer = tag( print_arg_tag::string ) + bytes( { 0x88, 0x27 } ) + std::string( 5000, 'w' );
       CHECK_EQUAL( format_print_fmt( "{:.3?}", longer ), "\"ww" )
       CHECK_EQUAL( format_print_fmt( "{0:.3?}{0:.3?}", longer ),
-                   "<print_fmt error: text quoted with a precision above 4096 bytes in total>" )
+                   "<print_fmt error: fields with a precision above 4096 bytes in total>" )
+   }
+   {
+      // A floating-point field counts its precision toward the same limit, whether it is literal or dynamic: four
+      // fields of 1024 digits reach it. wire-sysio's print_fmt_tests has the same cases.
+      const std::string marker = "<print_fmt error: fields with a precision above 4096 bytes in total>";
+      const std::string quad = tag( print_arg_tag::f128 ) + std::string( 14, '\0' ) + bytes( { 0xff, 0x3f } ); // 1.0
+      for ( const std::string& number : { packed( 1.0f ), packed( 1.0 ), quad } ) {
+         const std::string args = number + packed( uint64_t{ 1024 } ) + packed( "ab" );
+         CHECK_EQUAL( format_print_fmt( "{0:.1024}{0:.1024}{0:.1024}{0:.{1}}", args ), "1111" )
+         CHECK_EQUAL( format_print_fmt( "{0:.1024}{0:.1024}{0:.1024}{0:.{1}}{0:.1}", args ), marker )
+         CHECK_EQUAL( format_print_fmt( "{0:.1024}{0:.1024}{0:.1024}{0:.1023}{2:.1?}", args ), marker )
+         CHECK_EQUAL( format_print_fmt( "{0:.1024}{0:.1024}{0:.1024}{0:.{1}}{0}{2:.1}", args ), "11111a" )
+      }
    }
    {
       const std::string at_cap( 4 * 1024, 'f' );

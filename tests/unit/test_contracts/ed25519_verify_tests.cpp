@@ -27,7 +27,7 @@ public:
       std::vector<sysio::ed25519_signature_view> views;
       views.reserve(entries.size());
       for (const auto& entry : entries)
-         views.push_back({entry.signature, entry.public_key, entry.message});
+         views.push_back({entry.message, entry.signature, entry.public_key});
       sysio::check(sysio::ed25519_verify_batch(views) == expected,
                     "unexpected Ed25519 batch result");
    }

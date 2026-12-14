@@ -22,6 +22,12 @@ namespace sysio {
          void sysio_assert_code( uint64_t code );
       }
 
+      /// Fails the action with a null-terminated message. Out of line, so that a check costs its caller one call and
+      /// small functions with a check in them stay small enough to inline.
+      [[noreturn, gnu::cold, gnu::noinline]] inline void check_failed( const char* msg ) {
+         sysio_assert_message( msg, msg != nullptr ? std::strlen( msg ) : 0 );
+      }
+
       /// The message libc's `abort()` fails the action with, in a contract and in the native tester.
       inline constexpr std::string_view abort_message = "abort() called";
    }
@@ -105,7 +111,7 @@ namespace sysio {
     */
    inline void check(bool pred, const char* msg) {
       if (!pred) {
-         internal_use_do_not_use::sysio_assert_message(msg, msg != nullptr ? std::strlen(msg) : 0);
+         internal_use_do_not_use::check_failed(msg);
       }
    }
 

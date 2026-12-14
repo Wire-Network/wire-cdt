@@ -68,7 +68,8 @@ void blake2b_256( const char* data, uint32_t data_len, char* hash, uint32_t hash
  *
  * @param dig - digest of the message that was signed.
  * @param dig_len - size of digest; must be 32
- * @param sig - signature.
+ * @param sig - signature: the recovery byte (27 to 34, where 31 to 34 mean the same as 27 to 30), then r and s, 32
+ *              big-endian bytes each
  * @param sig_len - size of signature; must be 65
  * @param pub - public key result
  * @param pub_len - size of public key result; must be 65
@@ -128,7 +129,7 @@ int32_t alt_bn128_mul( const char* g1, uint32_t g1_len, const char* scalar, uint
  *
  *  @param pairs - g1 and g2 pairs
  *  @param pairs_len - size of pairs; must be a multiple of 192
- *  @return 1 if the pairing check holds, 0 if it does not, -1 for an invalid point
+ *  @return 0 if the pairing check holds, which it does for no pairs, 1 if it does not, -1 for an invalid point
  */
 __attribute__((sysio_wasm_import))
 int32_t alt_bn128_pair( const char* pairs, uint32_t pairs_len);

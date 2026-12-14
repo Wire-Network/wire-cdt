@@ -6,7 +6,7 @@
         "exit-code": 255,
         "stderr": [
           "codegen error.*bool resource",
-          "codegen error.*bool setrelimit",
+          "codegen error.*bool pafeat",
           "codegen error.*bool bcpara",
           "codegen error.*bool setpriv",
           "codegen error.*bool kvset",
