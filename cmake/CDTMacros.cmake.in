@@ -181,14 +181,13 @@ macro(add_contract CONTRACT_NAME TARGET)
     unset(_CDT_CONTRACT_LANG)
 
     get_target_property(BINOUTPUT ${TARGET} BINARY_DIR)
-    target_compile_options(${TARGET} PUBLIC -abigen)
-    target_compile_options(${TARGET} PUBLIC -abigen_output=${BINOUTPUT}/${TARGET}.abi)
-    target_compile_options(${TARGET} PUBLIC -contract ${CONTRACT_NAME})
 
     # cdt-ld emits the merged ABI at link time. Raw apply() contracts can
     # legitimately have no ABI. Track the file when it exists: a dangling
     # reference rebuilds the stamp and schedules exactly one relink. Depend on
     # the stamp's pre-link timestamp, since the ABI is written during the link.
+    # POST_BUILD steps must leave the ABI where cdt-ld writes it. Copy it if
+    # needed elsewhere. Moving or renaming it triggers a relink on every build.
     set(_cdt_abi_ref "${BINOUTPUT}/CMakeFiles/${TARGET}.abi-ref")
     set(_cdt_abi_stamp "${BINOUTPUT}/CMakeFiles/${TARGET}.abi-stamp")
     add_custom_command(OUTPUT "${_cdt_abi_stamp}" "${_cdt_abi_ref}"
@@ -209,6 +208,10 @@ macro(add_contract CONTRACT_NAME TARGET)
       cmake_language(EVAL CODE
         "cmake_language(DEFER DIRECTORY \"\${CMAKE_SOURCE_DIR}\" CALL _cdt_add_abi_target [[${TARGET}]])")
     endif()
+
+    target_compile_options(${TARGET} PUBLIC -abigen)
+    target_compile_options(${TARGET} PUBLIC -abigen_output=${BINOUTPUT}/${TARGET}.abi)
+    target_compile_options(${TARGET} PUBLIC -contract ${CONTRACT_NAME})
 
     _cdt_track_ricardian_files(${TARGET} "${CMAKE_CURRENT_SOURCE_DIR}/${CONTRACT_NAME}")
     set_cdt_include_directories(${TARGET})
