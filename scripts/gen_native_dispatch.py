@@ -13,6 +13,9 @@ Like the WASM dispatcher, the generated apply() fails an action whose data holds
 arguments (sysio::internal_use_do_not_use::unpack_action_arguments) and an action name the ABI does
 not list (sysio::reject_undefined_action).
 
+An ABI does not list [[sysio::on_notify]] handlers, so each one is named with --notify-dispatch. A
+notification no handler is named for does nothing.
+
 Usage:
   python3 gen_native_dispatch.py --abi sysio.bios.abi \
     --contract-class "sysiobios::bios" --header "sysio.bios.hpp" \
@@ -24,12 +27,18 @@ Usage:
     --header "sysio.system/sysio.system.hpp" \
     --extra-dispatch "sysiosystem::peer_keys:regpeerkey,delpeerkey,getpeerkeys" \
     --extra-dispatch "sysiosystem::trx_priority:addtrxp,deltrxp" \
+    --notify-dispatch "sysio.opreg::processprod:onprocessprod" \
     -o sysio.system.native_dispatch.cpp
 """
 
+import itertools
 import json
+import re
 import sys
 import argparse
+
+# The contract of an on_notify("*::action") handler, which receives the action from any contract.
+ANY_CONTRACT = '*'
 
 
 def parse_extra_dispatch(specs):
@@ -56,6 +65,40 @@ def parse_extra_dispatch(specs):
     return action_to_class
 
 
+def parse_notify_dispatch(specs):
+    """Parse --notify-dispatch CONTRACT::ACTION:HANDLER into sorted (action, contract, handler) tuples.
+
+    CONTRACT::ACTION is the argument of the handler's [[sysio::on_notify]]. The order is the WASM dispatcher's:
+    by action, then contract, with ANY_CONTRACT after every named contract of that action.
+    """
+    notifies = []
+    for spec in specs:
+        match = re.fullmatch(r'([^:]+)::([^:]+):([^:]+)', spec)
+        if not match:
+            print(f"Error: --notify-dispatch format is CONTRACT::ACTION:HANDLER  got: {spec}", file=sys.stderr)
+            sys.exit(1)
+        contract, action, handler = match.groups()
+        notifies.append((action, contract, handler))
+    return sorted(notifies, key=lambda n: (n[0], n[1] == ANY_CONTRACT, n[1]))
+
+
+def notify_case_block(notifies, cls):
+    """The cases of apply()'s switch over the action name of a notification, calling handlers of `cls`."""
+    lines = []
+    for action, handlers in itertools.groupby(notifies, key=lambda n: n[0]):
+        lines.append(f'         case sysio::name("{action}").value:')
+        lines.append('            switch (code) {')
+        for _, contract, handler in handlers:
+            label = 'default' if contract == ANY_CONTRACT else f'case sysio::name("{contract}").value'
+            lines.append(f'            {label}:')
+            lines.append('               sysio::execute_action(sysio::name(receiver), sysio::name(code), '
+                         f'&{cls}::{handler});')
+            lines.append('               break;')
+        lines.append('            }')
+        lines.append('            break;')
+    return '\n'.join(lines)
+
+
 def main():
     parser = argparse.ArgumentParser(
         description='Generate native dispatch C++ from contract ABI')
@@ -67,6 +110,8 @@ def main():
                         help='Contract header to #include (can be repeated)')
     parser.add_argument('--extra-dispatch', action='append', default=[],
                         help='Route actions to a different class: CLASS:action1,action2,...')
+    parser.add_argument('--notify-dispatch', action='append', default=[],
+                        help='Route a notification to a handler of the contract class: CONTRACT::ACTION:HANDLER')
     parser.add_argument('-o', '--output', required=True,
                         help='Output .cpp file path')
     args = parser.parse_args()
@@ -75,7 +120,8 @@ def main():
         abi = json.load(f)
 
     actions = [a['name'] for a in abi.get('actions', [])]
-    if not actions:
+    notifies = parse_notify_dispatch(args.notify_dispatch)
+    if not actions and not notifies:
         print(f"Error: no actions found in {args.abi}", file=sys.stderr)
         sys.exit(1)
 
@@ -92,6 +138,16 @@ def main():
             f'            break;'
         )
     case_block = '\n'.join(cases)
+
+    # A notification: the receiver is told of another contract's action.
+    notify_block = ''
+    if notifies:
+        notify_block = (
+            '      } else {\n'
+            '         switch (action) {\n'
+            f'{notify_case_block(notifies, default_cls)}\n'
+            '         }\n'
+        )
 
     includes = '\n'.join(f'#include "{h}"' for h in args.header)
 
@@ -142,6 +198,7 @@ def main():
         '            sysio::reject_undefined_action(sysio::name(receiver), sysio::name(action));\n'
         '            break;\n'
         '         }\n'
+        f'{notify_block}'
         '      }\n'
         '   }\n'
         '}\n'
