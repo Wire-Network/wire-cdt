@@ -517,6 +517,17 @@ static void GetCompDefaults(std::vector<std::string>& copts) {
 }
 
 #ifdef ONLY_LD
+/// File name of the chain host function list the toolchain installs at its root, beside bin/.
+inline constexpr std::string_view host_functions_file_name = "cdt.imports";
+
+/// The host functions a contract may import, one name per line: the -imports file when given, else the toolchain's
+/// cdt.imports. wasm-ld takes it as --allow-undefined-file, and cdt-ld checks the linked module's imports against it.
+static std::string GetImportsFile() {
+   if (!imports_opt.empty())
+      return imports_opt;
+   return sysio::cdt::whereami::where() + "/../" + std::string(host_functions_file_name);
+}
+
 static void GetLdDefaults(std::vector<std::string>& ldopts) {
    if (!fnative_opt) {
       if (!allow_names_opt) {
@@ -958,12 +969,7 @@ static Options CreateOptions(bool add_defaults=true) {
          ldopts.emplace_back("-imports="+imports_opt);
       }
 #else
-      if (!imports_opt.empty()) {
-         ldopts.emplace_back("--allow-undefined-file="+imports_opt);
-      }
-      else {
-         ldopts.emplace_back("--allow-undefined-file="+sysio::cdt::whereami::where()+"/../cdt.imports");
-      }
+      ldopts.emplace_back("--allow-undefined-file=" + GetImportsFile());
 #endif
    }
 

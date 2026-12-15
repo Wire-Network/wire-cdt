@@ -7,11 +7,15 @@
 #include <map>
 #include <set>
 #include <sstream>
+#include <string_view>
 #include <vector>
 
+#include "llvm/BinaryFormat/Wasm.h"
 // Declares llvm::cl::extrahelp.
 #include "llvm/Support/CommandLine.h"
+#include "llvm/Support/DataExtractor.h"
 #include "llvm/Support/FileSystem.h"
+#include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/Path.h"
 using namespace clang::tooling;
 using namespace llvm;
@@ -19,6 +23,151 @@ using namespace llvm;
 #include <compiler_options.hpp>
 
 namespace {
+/// The import module the chain registers every host function under.
+constexpr std::string_view host_module = "env";
+
+/// Marks a comment line in a symbol list file, as wasm-ld reads one.
+constexpr std::string_view symbol_list_comment = "#";
+
+/// One entry of a wasm module's import section.
+struct wasm_import {
+   std::string module;
+   std::string field;
+   uint8_t     kind; ///< llvm::wasm::WASM_EXTERNAL_*
+};
+
+/// Reads a length-prefixed wasm name at `cursor`.
+std::string read_wasm_name(llvm::DataExtractor& data, llvm::DataExtractor::Cursor& cursor) {
+   const uint64_t size = data.getULEB128(cursor);
+   return data.getBytes(cursor, size).str();
+}
+
+/// Skips a wasm limits entry (a table or memory import's size bounds) at `cursor`.
+void skip_wasm_limits(llvm::DataExtractor& data, llvm::DataExtractor::Cursor& cursor) {
+   const uint64_t flags = data.getULEB128(cursor);
+   data.getULEB128(cursor); // minimum
+   if (flags & llvm::wasm::WASM_LIMITS_FLAG_HAS_MAX)
+      data.getULEB128(cursor); // maximum
+}
+
+/// Reads the import section of the wasm module in `bytes`. Fails if the module header, the framing of the sections
+/// before the import section, or the import section itself is malformed.
+llvm::Expected<std::vector<wasm_import>> read_wasm_imports(llvm::StringRef bytes) {
+   namespace wasm = llvm::wasm;
+   const llvm::StringRef magic(wasm::WasmMagic, sizeof(wasm::WasmMagic));
+   llvm::DataExtractor data(bytes, /*IsLittleEndian=*/true, /*AddressSize=*/0);
+   llvm::DataExtractor::Cursor cursor(0);
+   std::vector<wasm_import> imports;
+   std::string malformed;
+
+   if (data.getBytes(cursor, magic.size()) != magic || data.getU32(cursor) != wasm::WasmVersion)
+      malformed = "not a wasm module";
+   // Section ids and sizes; a module has at most one import section.
+   while (cursor && malformed.empty() && cursor.tell() < bytes.size()) {
+      const uint8_t  section = data.getU8(cursor);
+      const uint64_t size    = data.getULEB128(cursor);
+      if (section != wasm::WASM_SEC_IMPORT) {
+         data.skip(cursor, size);
+         continue;
+      }
+      const uint64_t end   = cursor.tell() + size;
+      const uint64_t count = data.getULEB128(cursor);
+      for (uint64_t i = 0; i < count && cursor && malformed.empty(); ++i) {
+         wasm_import entry;
+         entry.module = read_wasm_name(data, cursor);
+         entry.field  = read_wasm_name(data, cursor);
+         entry.kind   = data.getU8(cursor);
+         switch (entry.kind) {
+         case wasm::WASM_EXTERNAL_FUNCTION:
+            data.getULEB128(cursor); // type index
+            break;
+         case wasm::WASM_EXTERNAL_TABLE:
+            data.getU8(cursor); // element type
+            skip_wasm_limits(data, cursor);
+            break;
+         case wasm::WASM_EXTERNAL_MEMORY:
+            skip_wasm_limits(data, cursor);
+            break;
+         case wasm::WASM_EXTERNAL_GLOBAL:
+            data.getU8(cursor); // value type
+            data.getU8(cursor); // mutability
+            break;
+         case wasm::WASM_EXTERNAL_TAG:
+            data.getU8(cursor);      // attribute
+            data.getULEB128(cursor); // type index
+            break;
+         default:
+            malformed = "unknown import kind " + std::to_string(entry.kind);
+            break;
+         }
+         imports.push_back(std::move(entry));
+      }
+      if (cursor && malformed.empty() && cursor.tell() != end)
+         malformed = "import section size does not match its contents";
+      break;
+   }
+
+   if (llvm::Error error = cursor.takeError())
+      return std::move(error);
+   if (!malformed.empty())
+      return llvm::createStringError(llvm::inconvertibleErrorCode(), malformed);
+   return imports;
+}
+
+/// Reads a symbol list the way wasm-ld reads --allow-undefined-file: one name per line, surrounding whitespace
+/// trimmed, blank lines and lines starting with '#' skipped.
+llvm::Expected<std::set<std::string, std::less<>>> read_symbol_list(const std::string& path) {
+   llvm::ErrorOr<std::unique_ptr<llvm::MemoryBuffer>> buffer = llvm::MemoryBuffer::getFile(path);
+   if (!buffer)
+      return llvm::createStringError(buffer.getError(), "cannot read " + path + ": " + buffer.getError().message());
+   llvm::SmallVector<llvm::StringRef, 0> lines;
+   (*buffer)->getBuffer().split(lines, '\n');
+   std::set<std::string, std::less<>> symbols;
+   for (llvm::StringRef line : lines) {
+      line = line.trim();
+      if (!line.empty() && !line.starts_with(symbol_list_comment))
+         symbols.insert(line.str());
+   }
+   return symbols;
+}
+
+/// Checks that the linked module at `wasm_path` imports only chain host functions: functions of module "env" named
+/// in the host function list at `imports_path`. wasm-ld limits only undeclared calls to that list; a function declared
+/// with [[sysio::wasm_import]] becomes an import whatever its name. Prints an error naming each other import.
+bool check_host_imports(const std::string& wasm_path, const std::string& imports_path) {
+   llvm::Expected<std::set<std::string, std::less<>>> host_functions = read_symbol_list(imports_path);
+   if (!host_functions) {
+      std::cerr << "cdt-ld: error: " << llvm::toString(host_functions.takeError()) << std::endl;
+      return false;
+   }
+   llvm::ErrorOr<std::unique_ptr<llvm::MemoryBuffer>> module = llvm::MemoryBuffer::getFile(wasm_path);
+   if (!module) {
+      std::cerr << "cdt-ld: error: cannot read " << wasm_path << ": " << module.getError().message() << std::endl;
+      return false;
+   }
+   llvm::Expected<std::vector<wasm_import>> imports = read_wasm_imports((*module)->getBuffer());
+   if (!imports) {
+      std::cerr << "cdt-ld: error: " << wasm_path << ": " << llvm::toString(imports.takeError()) << std::endl;
+      return false;
+   }
+
+   bool ok = true;
+   for (const wasm_import& entry : *imports) {
+      const bool host_function = entry.kind == llvm::wasm::WASM_EXTERNAL_FUNCTION && entry.module == host_module &&
+                                 host_functions->contains(entry.field);
+      if (!host_function) {
+         std::cerr << "cdt-ld: error: " << wasm_path << " imports " << entry.module << "." << entry.field
+                   << ", which is not a chain host function" << std::endl;
+         ok = false;
+      }
+   }
+   if (!ok) {
+      std::cerr << "cdt-ld: a contract can import only the functions of module \"" << host_module
+                << "\" listed in " << imports_path << std::endl;
+   }
+   return ok;
+}
+
 // Substrings that, if present in wasm-ld stderr, indicate the contract is reaching
 // softfloat-backed compiler builtins without --use-rt. Two layers:
 //   1. compiler-rt entry points (__multf3, __fixtfti, ...) -- unresolved if librt.a
@@ -253,6 +402,13 @@ int main(int argc, const char **argv) {
   }
   if ( !llvm::sys::fs::exists( opts.output_fn ) ) {
      std::cerr << "Exit due to failure to write file" << std::endl;
+     return -1;
+  }
+
+  // The chain refuses code that imports anything but its host functions; fail the link rather than the setcode.
+  if (!opts.native && !check_host_imports(opts.output_fn, GetImportsFile())) {
+     llvm::sys::fs::remove(opts.output_fn);
+     std::cerr << "Exit due to imports that are not chain host functions" << std::endl;
      return -1;
   }
 

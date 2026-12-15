@@ -101,6 +101,12 @@ configure_file(${CMAKE_CURRENT_SOURCE_DIR}/unit/postpass_tests.sh ${CMAKE_BINARY
 add_test(NAME postpass_tests COMMAND ${CMAKE_BINARY_DIR}/tests/unit/postpass_tests.sh "${CMAKE_BINARY_DIR}/bin" WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 set_property(TEST postpass_tests PROPERTY LABELS unit_tests)
 
+# cdt-ld import check: a link whose module imports a function the host function list does not name fails and leaves
+# no module, and -imports=<file> selects the list.
+configure_file(${CMAKE_CURRENT_SOURCE_DIR}/unit/ld_import_check_tests.sh ${CMAKE_BINARY_DIR}/tests/unit/ld_import_check_tests.sh COPYONLY)
+add_test(NAME ld_import_check_tests COMMAND ${CMAKE_BINARY_DIR}/tests/unit/ld_import_check_tests.sh "${CMAKE_BINARY_DIR}/bin" WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+set_property(TEST ld_import_check_tests PROPERTY LABELS unit_tests)
+
 # toolchain-tester verdicts — a cdt-cpp killed by a signal must fail the case in every kind,
 # and "exit-code": 0 must be compared. Drives the real runner against a fake cdt-cpp.
 configure_file(

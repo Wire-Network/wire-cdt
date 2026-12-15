@@ -1,0 +1,46 @@
+{
+   "tests": [
+      {
+         "name": "GNU attribute spelling",
+         "compile_flags": ["-DUSE_GNU_SPELLING"],
+         "expected": {
+            "stderr": [
+               "imports env.not_a_host_function, which is not a chain host function",
+               "a contract can import only the functions of module \"env\" listed in .*cdt.imports"
+            ]
+         }
+      },
+      {
+         "name": "C++11 attribute spelling",
+         "compile_flags": ["-DUSE_CXX11_SPELLING"],
+         "expected": {
+            "stderr": "imports env.also_not_a_host_function, which is not a chain host function"
+         }
+      },
+      {
+         "name": "chain host function name in another import module",
+         "compile_flags": ["-DUSE_OTHER_MODULE"],
+         "expected": {
+            "stderr": "imports other.current_time, which is not a chain host function"
+         }
+      },
+      {
+         "name": "every such import is named",
+         "compile_flags": ["-DUSE_ALL"],
+         "expected": {
+            "stderr": [
+               "imports env.not_a_host_function, which is not a chain host function",
+               "imports env.also_not_a_host_function, which is not a chain host function",
+               "imports other.current_time, which is not a chain host function"
+            ]
+         }
+      },
+      {
+         "name": "checked without the post-pass",
+         "compile_flags": ["-DUSE_GNU_SPELLING", "--allow-names"],
+         "expected": {
+            "stderr": "imports env.not_a_host_function, which is not a chain host function"
+         }
+      }
+   ]
+}
