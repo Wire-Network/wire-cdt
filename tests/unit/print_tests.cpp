@@ -273,6 +273,16 @@ SYSIO_TEST_BEGIN(print_whole_test)
       const auto hex_pieces = record( [&]() { sysio::printhex( raw.data(), raw.size() ); } );
       CHECK_EQUAL( hex_pieces.size(), 6u )
       CHECK_EQUAL( joined( hex_pieces ), hex )
+      // A span of bytes printed by itself prints whole too, whatever its extent and element type.
+      const std::span<const unsigned char> bytes_span( raw );
+      const auto span_pieces = record( [&]() { sysio::print( bytes_span ); } );
+      CHECK_EQUAL( span_pieces.size(), 6u )
+      CHECK_EQUAL( joined( span_pieces ), hex )
+      const std::span<const unsigned char, 3000> fixed_span( raw.data(), 3000 );
+      CHECK_EQUAL( joined( record( [&]() { sysio::print( fixed_span ); } ) ), hex )
+      const std::span<const std::byte> byte_span( reinterpret_cast<const std::byte*>( raw.data() ), raw.size() );
+      CHECK_EQUAL( joined( record( [&]() { sysio::print( byte_span ); } ) ), hex )
+      CHECK_EQUAL( joined( record( [&]() { sysio::cout << bytes_span; } ) ), hex )
    }
 SYSIO_TEST_END
 

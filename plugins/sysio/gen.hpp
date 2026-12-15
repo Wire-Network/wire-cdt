@@ -976,11 +976,16 @@ struct generation_utils {
          "kv_idx_erase",
          "kv_idx_update",
          "send_inline",
-         "set_finalizers",
-         "set_blockchain_parameters" // a libsysio function, so the check does not see the set_parameters_packed call in it
+         "set_finalizers"
+      };
+      // libsysio functions that make a write host call: their bodies are not in the contract, so the check cannot see it.
+      static const std::set<std::string> write_library_funcs =
+      {
+         "sysio::set_blockchain_parameters"
       };
 
-      return write_host_funcs.count(func_decl->getNameInfo().getAsString()) >= 1;
+      return write_host_funcs.count(func_decl->getNameInfo().getAsString()) >= 1 ||
+             write_library_funcs.count(func_decl->getQualifiedNameAsString()) >= 1;
    }
 
    inline bool is_inline_action_func( const std::string& t ) {

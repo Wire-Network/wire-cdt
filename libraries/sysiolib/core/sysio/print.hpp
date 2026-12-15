@@ -604,6 +604,22 @@ namespace sysio {
       template <typename T>
       concept text_arg = print_arg<T> && std::convertible_to<const direct_t<T>&, std::string_view>;
 
+      /// A span of bytes, of any extent.
+      template <typename T>
+      inline constexpr bool is_byte_span_v = false;
+      template <typename T, std::size_t Extent>
+      inline constexpr bool is_byte_span_v<std::span<T, Extent>> = is_byte_v<T>;
+
+      /// A `print_fmt` argument that packs as a span of bytes.
+      template <typename T>
+      concept byte_span_arg = print_arg<T> && is_byte_span_v<direct_t<T>>;
+
+      /// The bytes of a span of bytes, as unsigned chars with a dynamic extent.
+      template <typename T, std::size_t Extent>
+      inline std::span<const unsigned char> as_bytes_span( std::span<T, Extent> value ) {
+         return { reinterpret_cast<const unsigned char*>( value.data() ), value.size_bytes() };
+      }
+
       static_assert( tag_size + counted_size( max_piece_size ) == max_stack_args_size );
 
       /// Prints all of `value`, a `std::string_view` or a span of bytes, in pieces that each pack on the stack, so
@@ -624,14 +640,16 @@ namespace sysio {
       sysio::print_fmt( "{}", value );
    }
 
-   /// Prints one value that is not a scalar: a `print_fmt` argument, or a type with a `print()` member. Text prints
-   /// whole, in as many `print_fmt` calls as it needs.
+   /// Prints one value that is not a scalar: a `print_fmt` argument, or a type with a `print()` member. Text and spans of
+   /// bytes print whole, in as many `print_fmt` calls as they need.
    template <typename T>
       requires ( !print_detail::scalar_arg<std::remove_cvref_t<T>> &&
                  ( print_detail::print_arg<T> || print_detail::member_print<T> ) )
    inline void print( T&& value ) {
       if constexpr ( print_detail::text_arg<T> )
          print_detail::print_whole<std::string_view>( print_detail::to_direct( value ) );
+      else if constexpr ( print_detail::byte_span_arg<T> )
+         print_detail::print_whole( print_detail::as_bytes_span( print_detail::to_direct( value ) ) );
       else if constexpr ( print_detail::print_arg<T> )
          sysio::print_fmt( "{}", std::forward<T>( value ) );
       else
@@ -651,6 +669,8 @@ namespace sysio {
          constexpr bool is_const = std::is_const_v<std::remove_reference_t<T>>;
          if constexpr ( text_arg<T> )
             print_whole<std::string_view>( to_direct( value ) );
+         else if constexpr ( byte_span_arg<T> )
+            print_whole( as_bytes_span( to_direct( value ) ) );
          else if constexpr ( print_arg<T> )
             sysio::print_fmt( "{}", std::forward<T>( value ) );
          else if constexpr ( member_print<T> && !( is_const && free_print<T> ) )
