@@ -15,6 +15,9 @@ extern "C" {
  *
  *  Every hash buffer is a `(pointer, length)` pair whose length the algorithm fixes: 20 bytes for sha1 and
  *  ripemd160, 32 for sha256, 64 for sha512. Any other length fails the action.
+ *
+ *  An output buffer may not overlap any other argument: the action fails with "pointers not allowed to alias". Inputs
+ *  may overlap each other, and address 0 is an ordinary address.
  */
 
 /**

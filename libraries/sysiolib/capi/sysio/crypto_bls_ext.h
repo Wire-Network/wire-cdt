@@ -16,6 +16,9 @@ extern "C" {
  *
  *  All zeros are the point at infinity, which is a valid point. Only `bls_pairing` checks that points are in the
  *  r-order subgroup; the additions and weighted sums take any point on the curve.
+ *
+ *  An output buffer may not overlap any other argument: the action fails with "pointers not allowed to alias". Inputs
+ *  may overlap each other, and address 0 is an ordinary address.
  */
 
 /// G1 point addition: `res = op1 + op2`. 96/96/96 bytes.

@@ -976,7 +976,8 @@ struct generation_utils {
          "kv_idx_erase",
          "kv_idx_update",
          "send_inline",
-         "set_finalizers"
+         "set_finalizers",
+         "set_blockchain_parameters" // a libsysio function, so the check does not see the set_parameters_packed call in it
       };
 
       return write_host_funcs.count(func_decl->getNameInfo().getAsString()) >= 1;

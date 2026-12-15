@@ -124,6 +124,11 @@ namespace sysio {
        */
       std::vector<key_weight>     keys;
 
+      /// The most keys the chain takes in one authority.
+      static constexpr std::size_t max_keys = 5;
+
+      /// Whether the chain takes this authority: at most `max_keys` keys, none repeated, and a threshold above 0 that
+      /// the keys' weights reach.
       bool is_valid()const;
 
       CDT_REFLECT(threshold, keys);

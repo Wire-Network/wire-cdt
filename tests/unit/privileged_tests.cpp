@@ -106,6 +106,38 @@ SYSIO_TEST_BEGIN(set_blockchain_parameters_test)
    CHECK_EQUAL( sent.size(), 86u ) // the count, 17 one-byte ids, and the values: one u64, fourteen u32, two u16
 SYSIO_TEST_END
 
+// set_wasm_parameters and get_wasm_parameters pack version 0, then the eleven limits little-endian.
+SYSIO_TEST_BEGIN(wasm_parameters_test)
+   const sysio::wasm_parameters params{ 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 0x01020304 };
+   std::string packed( 4, '\0' );
+   for ( const uint32_t v : { 1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u, 9u, 10u, 0x01020304u } )
+      for ( int i = 0; i < 4; ++i ) packed += static_cast<char>( v >> ( 8 * i ) );
+   CHECK_EQUAL( packed.size(), 48u )
+
+   std::string sent;
+   intrinsics::set_intrinsic<intrinsics::set_wasm_parameters_packed>(
+      [&]( const char* data, uint32_t size ) { sent.assign( data, size ); } );
+   sysio::set_wasm_parameters( params );
+   CHECK_EQUAL( sent, packed )
+
+   uint32_t asked_version = 1;
+   std::string reply = packed;
+   intrinsics::set_intrinsic<intrinsics::get_wasm_parameters_packed>(
+      [&]( char* out, uint32_t size, uint32_t max_version ) -> uint32_t {
+         asked_version = max_version;
+         std::memcpy( out, reply.data(), std::min<size_t>( size, reply.size() ) );
+         return reply.size();
+      } );
+   CHECK_EQUAL( sysio::pack( sysio::get_wasm_parameters() ) == sysio::pack( params ), true )
+   CHECK_EQUAL( asked_version, 0u )
+
+   // Another version or size fails the action.
+   reply[0] = 1;
+   CHECK_ASSERT( "get_wasm_parameters: unexpected reply", []() { sysio::get_wasm_parameters(); } );
+   reply = packed + "x";
+   CHECK_ASSERT( "get_wasm_parameters: unexpected reply", []() { sysio::get_wasm_parameters(); } );
+SYSIO_TEST_END
+
 // get_blockchain_parameters asks for every id and reads each value back by id.
 SYSIO_TEST_BEGIN(get_blockchain_parameters_test)
    const blockchain_parameters expected = sample_parameters();
@@ -247,6 +279,7 @@ int main(int argc, char* argv[]) {
 
    SYSIO_TEST(set_blockchain_parameters_test)
    SYSIO_TEST(get_blockchain_parameters_test)
+   SYSIO_TEST(wasm_parameters_test)
    SYSIO_TEST(set_proposed_producers_test)
    SYSIO_TEST(producer_key_conversion_test)
    SYSIO_TEST(feature_digest_test)

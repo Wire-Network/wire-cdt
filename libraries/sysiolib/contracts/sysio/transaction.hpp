@@ -133,7 +133,7 @@ namespace sysio {
     *  @ingroup transaction
     *  @param ptr - buffer for the packed transaction
     *  @param sz - size of `ptr`, in bytes
-    *  @return the full size of the packed transaction, whatever `sz` is
+    *  @return the bytes copied, `min(sz, transaction size)`, or the full size of the packed transaction when `sz` is 0
     */
    inline uint32_t read_transaction( char* ptr, uint32_t sz ) {
       return internal_use_do_not_use::read_transaction( ptr, sz );

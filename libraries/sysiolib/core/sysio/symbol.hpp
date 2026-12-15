@@ -217,7 +217,7 @@ namespace sysio {
     *  @tparam DataStream - Type of datastream buffer
     *  @return DataStream& - Reference to the datastream
     */
-   template<typename DataStream>
+   template<typename DataStream> requires ( !is_console_stream_v<DataStream> )
    inline DataStream& operator<<(DataStream& ds, const sysio::symbol_code sym_code) {
      uint64_t raw = sym_code.raw();
      ds.write( (const char*)&raw, sizeof(raw));
@@ -363,7 +363,7 @@ namespace sysio {
     *  @tparam DataStream - Type of datastream buffer
     *  @return DataStream& - Reference to the datastream
     */
-   template<typename DataStream>
+   template<typename DataStream> requires ( !is_console_stream_v<DataStream> )
    inline DataStream& operator<<(DataStream& ds, const sysio::symbol sym) {
      uint64_t raw = sym.raw();
      ds.write( (const char*)&raw, sizeof(raw));

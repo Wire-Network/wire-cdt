@@ -8,6 +8,9 @@ extern "C" {
  * @defgroup privileged_c Privileged C API
  * @ingroup c_api
  * @brief Defines %C Privileged API
+ *
+ * The functions that change chain state need a privileged contract. `is_privileged`, `get_resource_limits`,
+ * `get_parameters_packed` and `get_wasm_parameters_packed` only read, and any contract may call them.
  */
 
  /**
@@ -92,6 +95,31 @@ void set_parameters_packed( const char* packed_parameters, uint32_t packed_param
 __attribute__((sysio_wasm_import))
 uint32_t get_parameters_packed( const char* packed_parameter_ids, uint32_t packed_parameter_ids_size,
                                 char* packed_parameters, uint32_t packed_parameters_size );
+
+/**
+ * Retrieve the limits on contract WebAssembly modules
+ *
+ * The output is a `uint32_t` version, 0, then the eleven `uint32_t` limits in the order of `sysio::wasm_parameters`,
+ * little-endian: 48 bytes. A `packed_parameters_size` of 0 copies nothing and queries the size; a short buffer receives
+ * the prefix.
+ *
+ * @param packed_parameters - output buffer for the packed parameters
+ * @param packed_parameters_size - size of `packed_parameters`, in bytes; 0 to query the size
+ * @param max_version - the highest version the caller reads; any value other than 0 fails the action
+ * @return the full size of the packed parameters
+ */
+__attribute__((sysio_wasm_import))
+uint32_t get_wasm_parameters_packed( char* packed_parameters, uint32_t packed_parameters_size, uint32_t max_version );
+
+/**
+ * Set the limits on contract WebAssembly modules
+ *
+ * @param packed_parameters - the parameters in the `get_wasm_parameters_packed` layout. Trailing bytes, an unknown
+ *        version, or limits the chain refuses fail the action.
+ * @param packed_parameters_size - size of `packed_parameters`, in bytes
+ */
+__attribute__((sysio_wasm_import))
+void set_wasm_parameters_packed( const char* packed_parameters, uint32_t packed_parameters_size );
 
 /**
  * Pre-activate protocol feature

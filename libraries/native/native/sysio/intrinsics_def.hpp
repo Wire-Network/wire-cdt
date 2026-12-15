@@ -54,6 +54,8 @@ intrinsic_macro(set_resource_limits) \
 intrinsic_macro(set_proposed_producers) \
 intrinsic_macro(get_parameters_packed) \
 intrinsic_macro(set_parameters_packed) \
+intrinsic_macro(get_wasm_parameters_packed) \
+intrinsic_macro(set_wasm_parameters_packed) \
 intrinsic_macro(is_privileged) \
 intrinsic_macro(set_privileged) \
 intrinsic_macro(is_feature_activated) \

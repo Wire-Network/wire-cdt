@@ -42,6 +42,9 @@ void operator delete( void* block ) noexcept {
 
 void operator delete( void* block, std::size_t ) noexcept { operator delete( block ); }
 
+/// cdt-musl's stdio output hook, which libsysio defines on top of print_fmt.
+extern "C" void prints_l( const char* text, size_t size );
+
 namespace {
    /// One captured print_fmt host call.
    struct captured_call {
@@ -212,6 +215,65 @@ SYSIO_TEST_BEGIN(print_fmt_call_test)
       CHECK_EQUAL( calls[0].args,
                    tag( print_arg_tag::string ) + bytes( { 0xd0, 0x0f } ) + big + tag( print_arg_tag::character ) + "e" )
    }
+   {
+      // A string packs at most 4097 bytes (0x81 0x20) and bytes at most 2049 (0x81 0x10): one past each limit.
+      const std::string text( 5000, 't' );
+      const std::vector<unsigned char> raw( 3000, 0xab );
+      const auto calls = record( [&]() { sysio::print_fmt( "{}{}", text, std::span<const unsigned char>( raw ) ); } );
+      REQUIRE_EQUAL( calls.size(), 1u )
+      CHECK_EQUAL( calls[0].args, tag( print_arg_tag::string ) + bytes( { 0x81, 0x20 } ) + text.substr( 0, 4097 ) +
+                                  tag( print_arg_tag::bytes ) + bytes( { 0x81, 0x10 } ) + std::string( 2049, '\xab' ) )
+   }
+SYSIO_TEST_END
+
+// One text or bytes value printed by itself prints whole, in pieces whose arguments fit the 512-byte stack buffer.
+SYSIO_TEST_BEGIN(print_whole_test)
+   const std::string text = [] {
+      std::string t;
+      for ( int i = 0; i < 5000; ++i ) t += static_cast<char>( 'a' + i % 26 );
+      return t;
+   }();
+   const auto joined = []( const std::vector<captured_call>& calls ) {
+      std::string all;
+      bool        fits = true;
+      for ( const captured_call& c : calls ) {
+         fits = fits && c.args.size() <= sysio::print_detail::max_stack_args_size;
+         all += sysio::cdt::format_print_fmt( c.fmt, c.args );
+      }
+      return fits ? all : std::string( "<a piece does not fit>" );
+   };
+   // 5000 bytes in pieces of 509 (0xfd 0x03): ten calls.
+   const auto pieces = record( [&]() { sysio::printl( text.data(), text.size() ); } );
+   REQUIRE_EQUAL( pieces.size(), 10u )
+   CHECK_EQUAL( pieces[0].args, tag( print_arg_tag::string ) + bytes( { 0xfd, 0x03 } ) + text.substr( 0, 509 ) )
+   CHECK_EQUAL( joined( pieces ), text )
+   CHECK_EQUAL( joined( record( [&]() { sysio::print( text ); } ) ), text )
+   CHECK_EQUAL( joined( record( [&]() { sysio::print( std::string_view( text ) ); } ) ), text )
+   CHECK_EQUAL( joined( record( [&]() { sysio::print( text.c_str() ); } ) ), text )
+   {
+      // With another argument it is one call, cut at the output limit.
+      const std::string marker = "<print_fmt error: output above 4096 bytes>";
+      const auto        one    = record( [&]() { sysio::print( 'x', text ); } );
+      REQUIRE_EQUAL( one.size(), 1u )
+      CHECK_EQUAL( sysio::cdt::format_print_fmt( one[0].fmt, one[0].args ),
+                   "x" + text.substr( 0, 4096 - marker.size() - 1 ) + marker )
+   }
+   CHECK_EQUAL( joined( record( [&]() { sysio::print( text, member_printer{} ); } ) ), text + "<member>" )
+   CHECK_EQUAL( joined( record( [&]() { prints_l( text.data(), text.size() ); } ) ), text )
+   CHECK_EQUAL( record( [&]() { sysio::printl( text.data(), 0 ); } ).size(), 0u )
+   CHECK_EQUAL( record( [&]() { sysio::print( "" ); } ).size(), 0u )
+   {
+      std::vector<unsigned char> raw( 3000 );
+      std::string                hex;
+      for ( std::size_t i = 0; i < raw.size(); ++i ) {
+         raw[i] = static_cast<unsigned char>( i );
+         hex += "0123456789abcdef"[raw[i] >> 4];
+         hex += "0123456789abcdef"[raw[i] & 0x0f];
+      }
+      const auto hex_pieces = record( [&]() { sysio::printhex( raw.data(), raw.size() ); } );
+      CHECK_EQUAL( hex_pieces.size(), 6u )
+      CHECK_EQUAL( joined( hex_pieces ), hex )
+   }
 SYSIO_TEST_END
 
 // print concatenates: one call with "{}{}..." when every argument packs, one per argument otherwise.
@@ -231,6 +293,11 @@ SYSIO_TEST_BEGIN(print_call_test)
    CHECK_PRINT( "x=5 alice", [](){ sysio::print( "x=", 5, ' ', sysio::name( "alice" ) ); } );
    CHECK_PRINT( "a<member>7", [](){ sysio::print( "a", member_printer{}, 7 ); } );
    CHECK_PRINT( "1 2", [](){ sysio::cout << 1 << " " << 2; } );
+   CHECK_PRINT( "alice 1.0000 SYS 4,SYS SYS 000102", [](){
+      const std::array<uint8_t, 3> raw = { 0, 1, 2 };
+      sysio::cout << sysio::name( "alice" ) << " " << sysio::asset( 10000, sysio::symbol( "SYS", 4 ) ) << " "
+                  << sysio::symbol( "SYS", 4 ) << " " << sysio::symbol_code( "SYS" ) << " " << sysio::fixed_bytes<3>( raw );
+   } );
 SYSIO_TEST_END
 
 // Single values print as they always have; 128-bit integers are now decimal.
@@ -299,9 +366,6 @@ SYSIO_TEST_BEGIN(print_member_test)
       sysio::fixed_bytes<3>( raw ).print(); } );
 SYSIO_TEST_END
 
-/// cdt-musl's stdio output hook, which libsysio defines on top of print_fmt.
-extern "C" void prints_l( const char* text, size_t size );
-
 // libc's stdio reaches the console through the prints_l hook and print_fmt, not a removed host function. The macOS
 // native tester links the system libc, whose printf does not go through cdt-musl, so printf is checked elsewhere only.
 SYSIO_TEST_BEGIN(libc_stdio_test)
@@ -369,7 +433,20 @@ SYSIO_TEST_BEGIN(native_format_test)
    CHECK_EQUAL( formatted( "{:.2} {:?} {:?}", "hello", "a\"b\n", 'q' ), "he \"a\\\"b\\n\" 'q'" )
    CHECK_EQUAL( formatted( "{} {:d} {:>5}", true, false, true ), "true 0  true" )
    CHECK_EQUAL( formatted( "{:04}|{:06}|{:<06}", true, false, true ), "true|0false|true  " ) // `0` pads text too
-   CHECK_EQUAL( formatted( "{:c}|{:04c}|{:<3c}", 321, 65, 65 ), "A|000A|A  " ) // an integer prints as its low byte
+   CHECK_EQUAL( formatted( "{:c}|{:04c}|{:<3c}|{:c}", 255, 65, 65, 0 ), "\xff|000A|A  |"s + '\0' )
+   CHECK_EQUAL( formatted( "{:c}{:c}", static_cast<__int128>( 66 ), static_cast<unsigned __int128>( 67 ) ), "BC" )
+   {
+      // `c` takes an integer from 0 to 255; any other prints only the marker.
+      const std::string marker = "<print_fmt error: {:c} needs an integer in [0, 255]>";
+      CHECK_EQUAL( formatted( "{}{:c}", 1, 256 ), marker )
+      CHECK_EQUAL( formatted( "{:c}", -1 ), marker )
+      CHECK_EQUAL( formatted( "{:c}", uint64_t{ 321 } ), marker )
+      CHECK_EQUAL( formatted( "{:c}", static_cast<__int128>( -1 ) ), marker )
+      CHECK_EQUAL( formatted( "{:c}", static_cast<unsigned __int128>( 256 ) ), marker )
+   }
+   // A quoted char above 0x7f prints as an escape on every target, with the field's width and alignment.
+   CHECK_EQUAL( formatted( "{:?}|{:>3?}|{:*<3?}|{:?}", '\xa1', '\x80', '\xff', '\x7f' ),
+                "'\\xa1'|  '\\x80'|'\\xff'**|'\\x7f'" ) // a quoted char counts as one column
    CHECK_EQUAL( formatted( "{:d} {:#x} {:04d}", '\xff', '\xff', 'A' ), "255 0xff 0065" ) // a char is unsigned
    CHECK_EQUAL( formatted( "{:a}", 1.5 ), "0x1.8p+0" )
    CHECK_EQUAL( formatted( "{:{}}|{:.{}f}", 7, 4, 1.25, 1 ), "   7|1.2" )
@@ -440,27 +517,42 @@ SYSIO_TEST_BEGIN(native_bad_args_test)
       CHECK_EQUAL( format_print_fmt( "{}{}", arg + arg ),
                    "<print_fmt error: bytes arguments above 2048 bytes in total>" )
    }
+   const std::string work_marker = "<print_fmt error: quoted text and float digits above 4096 bytes in total>";
    {
-      // Text quoted with a precision counts in full for each field: at most 4 KiB in one call. wire-sysio's
-      // print_fmt_tests has the same cases: 64 and 65 fields of 64 bytes.
+      // A field that quotes text counts all of it, twice with a width or a precision: at most 4 KiB in one call.
+      // wire-sysio's print_fmt_tests has the same cases.
       const std::string arg = tag( print_arg_tag::string ) + bytes( { 64 } ) + std::string( 64, 'w' );
       std::string format, text;
-      for ( int i = 0; i < 64; ++i ) { format += "{0:.2?}"; text += "\"w"; }
+      for ( int i = 0; i < 32; ++i ) { format += "{0:.2?}"; text += "\"w"; }
       CHECK_EQUAL( format_print_fmt( format, arg ), text )
-      CHECK_EQUAL( format_print_fmt( format + "{0:.2?}", arg ),
-                   "<print_fmt error: fields with a precision above 4096 bytes in total>" )
-      CHECK_EQUAL( format_print_fmt( format + "{0:.2}", arg ), text + "ww" )
-      // A text longer than the output limit counts as 4 KiB, so one field can still quote its start.
-      // 5000 = varuint32 0x88 0x27.
+      CHECK_EQUAL( format_print_fmt( format + "{0:.2?}", arg ), work_marker )
+      CHECK_EQUAL( format_print_fmt( format + "{0:1?}", arg ), work_marker )
+      CHECK_EQUAL( format_print_fmt( format + "{0:.2}{0:1}", arg ), text + "ww" + std::string( 64, 'w' ) )
+      std::string empty_quotes;
+      for ( int i = 0; i < 31; ++i ) empty_quotes += "{0:.0?}";
+      const std::string quoted = "\"" + std::string( 64, 'w' ) + "\"";
+      CHECK_EQUAL( format_print_fmt( empty_quotes + "{0:?}{0:?}", arg ), quoted + quoted )
+      CHECK_EQUAL( format_print_fmt( empty_quotes + "{0:?}{0:?}{0:?}", arg ), work_marker )
+      // A width alone also makes a quoted field count twice.
+      CHECK_EQUAL( format_print_fmt( empty_quotes + "{0:1?}", arg ), quoted )
+      CHECK_EQUAL( format_print_fmt( empty_quotes + "{0:1?}{0:?}", arg ), work_marker )
+      // A text longer than the output limit counts as 4 KiB, so one field can still quote its start without a width
+      // or precision; text of 2 KiB is the most a quoted field with one takes. 5000 = varuint32 0x88 0x27,
+      // 2048 = 0x80 0x10, 2049 = 0x81 0x10.
       const std::string longer = tag( print_arg_tag::string ) + bytes( { 0x88, 0x27 } ) + std::string( 5000, 'w' );
-      CHECK_EQUAL( format_print_fmt( "{:.3?}", longer ), "\"ww" )
-      CHECK_EQUAL( format_print_fmt( "{0:.3?}{0:.3?}", longer ),
-                   "<print_fmt error: fields with a precision above 4096 bytes in total>" )
+      const std::string output_marker = "<print_fmt error: output above 4096 bytes>";
+      CHECK_EQUAL( format_print_fmt( "{:?}", longer ),
+                   "\"" + std::string( 4096 - output_marker.size() - 1, 'w' ) + output_marker )
+      CHECK_EQUAL( format_print_fmt( "{:.3?}", longer ), work_marker )
+      const std::string half = tag( print_arg_tag::string ) + bytes( { 0x80, 0x10 } ) + std::string( 2048, 'w' );
+      CHECK_EQUAL( format_print_fmt( "{:.3?}", half ), "\"ww" )
+      CHECK_EQUAL( format_print_fmt( "{:.3?}", tag( print_arg_tag::string ) + bytes( { 0x81, 0x10 } ) +
+                                                  std::string( 2049, 'w' ) ), work_marker )
    }
    {
       // A floating-point field counts its precision toward the same limit, whether it is literal or dynamic: four
       // fields of 1024 digits reach it. wire-sysio's print_fmt_tests has the same cases.
-      const std::string marker = "<print_fmt error: fields with a precision above 4096 bytes in total>";
+      const std::string& marker = work_marker;
       const std::string quad = tag( print_arg_tag::f128 ) + std::string( 14, '\0' ) + bytes( { 0xff, 0x3f } ); // 1.0
       for ( const std::string& number : { packed( 1.0f ), packed( 1.0 ), quad } ) {
          const std::string args = number + packed( uint64_t{ 1024 } ) + packed( "ab" );
@@ -468,7 +560,28 @@ SYSIO_TEST_BEGIN(native_bad_args_test)
          CHECK_EQUAL( format_print_fmt( "{0:.1024}{0:.1024}{0:.1024}{0:.{1}}{0:.1}", args ), marker )
          CHECK_EQUAL( format_print_fmt( "{0:.1024}{0:.1024}{0:.1024}{0:.1023}{2:.1?}", args ), marker )
          CHECK_EQUAL( format_print_fmt( "{0:.1024}{0:.1024}{0:.1024}{0:.{1}}{0}{2:.1}", args ), "11111a" )
+         // In `f` notation the digits before the point count too, and a field without a precision counts 6.
+         CHECK_EQUAL( format_print_fmt( "{0:.1024}{0:.1024}{0:.1024}{0:.1017}{0:f}{0:e}", args ), "11111.0000001.000000e+00" )
+         CHECK_EQUAL( format_print_fmt( "{0:.1024}{0:.1024}{0:.1024}{0:.1017}{0:F}", args ), "11111.000000" )
+         CHECK_EQUAL( format_print_fmt( "{0:.1024}{0:.1024}{0:.1024}{0:.1018}{0:f}", args ), marker )
+         CHECK_EQUAL( format_print_fmt( "{0:.1024}{0:.1024}{0:.1024}{0:.1022}{0:.0f}{0:.0F}", args ), "111111" )
+         CHECK_EQUAL( format_print_fmt( "{0:.1024}{0:.1024}{0:.1024}{0:.1023}{0:.0f}{0:.0F}", args ), marker )
       }
+      // 1e308 has 309 digits before the point: thirteen `{:.0f}` fields count 4017, fourteen 4326.
+      const std::string big = packed( 1e308 );
+      std::string format;
+      for ( int i = 0; i < 13; ++i ) format += "{0:.0f}";
+      CHECK_EQUAL( format_print_fmt( format, big ).size(), 13u * 309u )
+      const auto no_marker = []( const std::string& out ) { return out.find( "<print_fmt error" ) == std::string::npos; };
+      CHECK_EQUAL( format_print_fmt( format + "{0:.0f}", big ), marker )
+      CHECK_EQUAL( no_marker( format_print_fmt( "{0:.1000f}{0:.1000f}{0:.1000f}{0:.1000f}", packed( 1.0 ) ) ), true )
+      CHECK_EQUAL( format_print_fmt( "{0:.1000f}{0:.1000f}{0:.1000f}{0:.1000f}", packed( 1e30 ) ), marker )
+      // The largest float has 39, and infinity none.
+      const std::string with_float = packed( 1.0 ) + packed( std::numeric_limits<float>::max() );
+      CHECK_EQUAL( no_marker( format_print_fmt( "{0:.1024}{0:.1024}{0:.1024}{1:.985f}", with_float ) ), true )
+      CHECK_EQUAL( format_print_fmt( "{0:.1024}{0:.1024}{0:.1024}{1:.986f}", with_float ), marker )
+      CHECK_EQUAL( format_print_fmt( "{0:.1024}{0:.1024}{0:.1024}{0:.1024f}",
+                                     packed( std::numeric_limits<double>::infinity() ) ), "infinfinfinf" )
    }
    {
       const std::string at_cap( 4 * 1024, 'f' );
@@ -523,6 +636,7 @@ int main(int argc, char** argv) {
 
    SYSIO_TEST(pack_layout_test);
    SYSIO_TEST(print_fmt_call_test);
+   SYSIO_TEST(print_whole_test);
    SYSIO_TEST(print_call_test);
    SYSIO_TEST(print_value_test);
    SYSIO_TEST(print_overload_test);

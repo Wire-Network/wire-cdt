@@ -32,28 +32,23 @@ extern "C" {
  * @code
  * // Assume this action is used for the following examples:
  * // {
- * //  "code": "eos",
- * //  "type": "transfer",
- * //  "authorization": [{ "account": "inita", "permission": "active" }],
- * //  "data": {
- * //    "from": "inita",
- * //    "to": "initb",
- * //    "amount": 1000
- * //  }
+ * //  "account": "sysio.token",
+ * //  "name": "transfer",
+ * //  "authorization": [{ "actor": "alice", "permission": "active" }],
+ * //  "data": { "from": "alice", "to": "bob", "quantity": "1.0000 SYS", "memo": "" }
  * // }
  *
  * char buffer[128];
- * uint32_t total = read_action(buffer, 5); // buffer contains the content of the action up to 5 bytes
- * print(total); // Output: 5
+ * uint32_t copied = read_action_data(buffer, 5); // buffer holds the first 5 bytes of the action data
+ * print(copied); // Output: 5
  *
- * uint32_t msgsize = action_size();
+ * uint32_t msgsize = action_data_size();
  * print(msgsize); // Output: size of the above action's data field
  *
-
- * require_recipient("initc"_n); // initc account will be notified for this action
+ * require_recipient("bob"_n); // bob is notified of this action
  *
- * require_auth("inita"_n); // Do nothing since inita exists in the auth list
- * require_auth("initb"_n); // Throws an exception
+ * require_auth("alice"_n); // Does nothing: alice is in the authorization list
+ * require_auth("bob"_n); // Fails the action
  *
  * print(current_time()); // Output: timestamp (in microseconds since 1970) of current block
  *
@@ -66,12 +61,13 @@ extern "C" {
 /**
  *  Copy the current action data to the specified location
  *
- *  A `len` of 0 copies nothing; a `len` smaller than the action data receives its first `len` bytes.
+ *  A `len` of 0 copies nothing and returns the size; a `len` smaller than the action data receives its first `len`
+ *  bytes.
  *
  *  @brief Copy current action data to the specified location
  *  @param msg - a pointer where up to `len` bytes of the current action data will be copied
  *  @param len - size of `msg`, in bytes; 0 to query the size
- *  @return the full size of the current action data, whatever `len` is
+ *  @return the bytes copied, `min(len, size)`, or the full size of the action data when `len` is 0
  *  @pre `msg` is a valid pointer to a range of memory at least `len` bytes long
  *  @post `msg` holds the first `min(len, size)` bytes of the packed action data
  */

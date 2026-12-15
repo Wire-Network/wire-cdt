@@ -38,10 +38,14 @@ extern "C" {
    }
 
    size_t _grow_memory(size_t size) {
-      if ((___heap_ptr + (size*64*1024)) > (___heap_ptr + 100*1024*1024))
+      using sysio::cdt::native_heap_size;
+      using sysio::cdt::wasm_page_size;
+      if (size > native_heap_size / wasm_page_size - ___pages)
          sysio::check(false, "__builtin_wasm_grow_memory");
-      ___heap_ptr += (size*64*1024);
-      return ++___pages;
+      const size_t old_pages = ___pages;
+      ___heap_ptr += size * wasm_page_size;
+      ___pages += size;
+      return old_pages;
    }
 
    void _prints_l(const char* cstr, uint32_t len, uint8_t which) {

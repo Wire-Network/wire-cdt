@@ -203,7 +203,7 @@ struct bitset {
       return stream;
    }
 
-   template <typename DataStream>
+   template <typename DataStream> requires ( !is_console_stream_v<DataStream> )
    friend DataStream& operator<<(DataStream& stream, const bitset& obj) {
       unsigned_int num_bits(obj.size());
       stream << num_bits;

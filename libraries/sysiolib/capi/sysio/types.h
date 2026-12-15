@@ -21,10 +21,8 @@
  */
 
 /**
- * Macro to align/overalign a type to ensure calls to intrinsics with pointers/references are properly aligned
+ * Aligns a type to 16 bytes, kept for compatibility: host calls do not require aligned pointers.
  */
-
-/* macro to align/overalign a type to ensure calls to intrinsics with pointers/references are properly aligned */
 #define ALIGNED(X) __attribute__ ((aligned (16))) X
 
 typedef uint64_t capi_name;

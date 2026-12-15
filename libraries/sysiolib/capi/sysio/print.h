@@ -41,10 +41,11 @@ extern "C" {
  *
  *  The content never fails the action. A malformed format string, a format spec that does not fit its argument,
  *  truncated or unknown arguments, a format string above 4 KiB, more than 128 arguments, `bytes` arguments above 2 KiB
- *  in total, a width or precision above 1024, fields with a precision that count more than 4 KiB together (the
- *  precision of a floating-point field, the whole argument of a field that quotes text, up to 4 KiB), or output past
- *  4 KiB print what was formatted so far followed by a `<print_fmt error: REASON>` marker, 4 KiB together. With console
- *  output off the host skips the formatting entirely.
+ *  in total, a width or precision above 1024, `{:c}` of an integer outside [0, 255], fields that count more than
+ *  4 KiB together, or output past 4 KiB print what was formatted so far followed by a `<print_fmt error: REASON>`
+ *  marker, 4 KiB together. A field that quotes text counts its argument, up to 4 KiB, and twice with a width or
+ *  precision. A floating-point field counts its precision; in `f` or `F` notation it also counts its digits before the
+ *  point, and 6 without a precision. With console output off the host skips the formatting entirely.
  *
  *  C++ contracts should use `sysio::print_fmt` (`<sysio/print.hpp>`), which checks the format string against its
  *  arguments at compile time and packs them.

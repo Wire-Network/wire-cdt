@@ -188,7 +188,7 @@ SYSIO_TEST_BEGIN(bls_verify_pairing_contract_test)
 SYSIO_TEST_END
 
 // The BLS weighted sums pass no point count: the host derives it from the spans, which must cover `num` points
-// and scalars exactly. num == 0 never reaches the host.
+// and scalars exactly. num == 0 fails the action without a host call.
 SYSIO_TEST_BEGIN(bls_weighted_sum_spans_test)
    constexpr uint32_t num = 3;
    sysio::bls_g1 g1_points[num]{};
@@ -222,8 +222,11 @@ SYSIO_TEST_BEGIN(bls_weighted_sum_spans_test)
    CHECK_EQUAL( sysio::bls_g1_weighted_sum( g1_points, scalars, num, g1_res ), -1 )
    CHECK_EQUAL( sysio::bls_g2_weighted_sum( g2_points, scalars, num, g2_res ), 0 )
    CHECK_EQUAL( calls, 2u )
-   CHECK_EQUAL( sysio::bls_g1_weighted_sum( g1_points, scalars, 0, g1_res ), -1 )
-   CHECK_EQUAL( sysio::bls_g2_weighted_sum( g2_points, scalars, 0, g2_res ), -1 )
+   CHECK_ASSERT( "bls_g1_weighted_sum: no points",
+                 [&]() { sysio::bls_g1_weighted_sum( g1_points, scalars, 0, g1_res ); } );
+   CHECK_ASSERT( "bls_g2_weighted_sum: no points",
+                 [&]() { sysio::bls_g2_weighted_sum( g2_points, scalars, 0, g2_res ); } );
+   CHECK_ASSERT( "bls_pairing: no points", [&]() { sysio::bls_gt gt{}; sysio::bls_pairing( g1_points, g2_points, 0, gt ); } );
    CHECK_EQUAL( calls, 2u )
 SYSIO_TEST_END
 

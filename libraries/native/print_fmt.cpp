@@ -99,7 +99,7 @@ namespace {
    constexpr std::size_t max_output_size     = 4 * 1024;
    constexpr std::size_t max_format_size     = max_output_size;
    constexpr std::size_t max_bytes_total     = max_output_size / 2; ///< all of a call's bytes arguments together
-   constexpr std::size_t max_precision_total = max_output_size;  ///< see format_limit_checker::add_precision_field
+   constexpr std::size_t max_field_work      = max_output_size;  ///< see format_limit_checker::count_field
    constexpr std::size_t max_width           = 1024;             ///< of a width or a precision
    constexpr std::size_t max_args            = sysio::print_detail::max_args;
 
@@ -110,6 +110,89 @@ namespace {
       print_arg_tag::character, print_arg_tag::string, print_arg_tag::name,    print_arg_tag::bytes };
 
    constexpr char hex_digits[] = "0123456789abcdef";
+
+   /// fmt's precision for `f` notation without one.
+   constexpr std::size_t default_fixed_precision = 6;
+
+   /// The largest value `{:c}` prints.
+   constexpr uint64_t max_char_code = 0xff;
+
+   /// The largest ASCII character.
+   constexpr uint8_t max_ascii = 0x7f;
+
+   /// Decimal digits before the point of a floating-point value in `f` notation, from its biased binary exponent: a
+   /// finite value below 2^(e+1) has at most floor((e + 1) * log10 2) + 1 of them. None for infinity or NaN.
+   constexpr std::size_t integer_digits( uint64_t biased_exponent, uint64_t max_biased_exponent, uint64_t bias ) {
+      constexpr uint64_t log10_2_numerator   = 30103; // log10 2, rounded up
+      constexpr uint64_t log10_2_denominator = 100000;
+      if ( biased_exponent == max_biased_exponent )
+         return 0;
+      if ( biased_exponent < bias )
+         return 1;
+      return ( biased_exponent - bias + 1 ) * log10_2_numerator / log10_2_denominator + 1;
+   }
+
+   /// Digits before the point of a `float` in `f` notation; see integer_digits.
+   constexpr std::size_t float_integer_digits( uint32_t bits ) {
+      constexpr uint32_t mantissa_bits = 23, exponent_mask = 0xff, bias = 127;
+      return integer_digits( ( bits >> mantissa_bits ) & exponent_mask, exponent_mask, bias );
+   }
+
+   /// Digits before the point of a `double` in `f` notation; see integer_digits.
+   constexpr std::size_t double_integer_digits( uint64_t bits ) {
+      constexpr uint64_t mantissa_bits = 52, exponent_mask = 0x7ff, bias = 1023;
+      return integer_digits( ( bits >> mantissa_bits ) & exponent_mask, exponent_mask, bias );
+   }
+
+   static_assert( double_integer_digits( 0x7fefffffffffffff ) == 309 ); // the largest double
+   static_assert( double_integer_digits( 0x3ff0000000000000 ) == 1 );   // 1.0
+   static_assert( double_integer_digits( 0x408f380000000000 ) == 4 );   // 999.0
+   static_assert( float_integer_digits( 0x7f7fffff ) == 39 );           // the largest float
+
+   /// A `char` argument. Where `char` is unsigned, fmt quotes one above 0x7f unescaped, so `{:?}` writes those here, as
+   /// `'\xNN'`, the same on every target.
+   struct print_char {
+      uint8_t value = 0;
+   };
+} // namespace
+
+SYSIO_FMT_BEGIN_NAMESPACE
+/// Formats a print_char as fmt formats a `char`. fmt quotes one above 0x7f as an escape only where `char` is signed, so
+/// `{:?}` of one formats `\x01`, which fmt escapes everywhere, with the same spec, and puts the char's hex digits in
+/// place of `01`.
+template <>
+struct formatter<::print_char> : formatter<char> {
+   constexpr auto parse( parse_context<char>& ctx ) -> const char* {
+      const char* begin = ctx.begin();
+      const char* end   = formatter<char>::parse( ctx );
+      quoted = end != begin && end[-1] == '?';
+      return end;
+   }
+
+   template <typename Context>
+   auto format( ::print_char c, Context& ctx ) const -> decltype( ctx.out() ) {
+      if ( !quoted || c.value <= ::max_ascii )
+         return formatter<char>::format( static_cast<char>( c.value ), ctx );
+      constexpr char             placeholder = '\x01';
+      constexpr std::string_view escape      = "\\x01'";
+      memory_buffer              text;
+      Context                    text_ctx( appender( text ), ctx.args(), ctx.locale() );
+      formatter<char>::format( placeholder, text_ctx );
+      const std::string_view written( text.data(), text.size() );
+      const std::size_t      at = written.find( escape );
+      if ( at != std::string_view::npos ) {
+         text[at + 2] = ::hex_digits[c.value >> 4];
+         text[at + 3] = ::hex_digits[c.value & 0x0f];
+      }
+      return std::copy( text.begin(), text.end(), ctx.out() );
+   }
+
+ private:
+   bool quoted = false;
+};
+SYSIO_FMT_END_NAMESPACE
+
+namespace {
 
    /// Bits in a byte.
    constexpr uint32_t bits_per_byte = 8;
@@ -122,6 +205,9 @@ namespace {
       std::array<std::string, max_args>             texts;    ///< the text of the name and bytes arguments
       std::array<std::size_t, max_args>             text_sizes = {}; ///< bytes of text, up to the output limit
       std::array<bool, max_args>                    is_float = {};
+      std::array<std::size_t, max_args>             integer_digits = {}; ///< of a floating-point argument in `f` notation
+      std::array<bool, max_args>                    outside_char_range = {}; ///< an integer `{:c}` refuses
+      std::array<print_char, max_args>              chars;
       std::size_t                                   count = 0;
 
       /// Adds an argument that prints as `text`, which has to outlive the call.
@@ -279,37 +365,53 @@ namespace {
                const int64_t v = static_cast<int64_t>( reader.read_le<uint64_t>() );
                if ( v >= 0 )
                   args.integers[args.count] = static_cast<uint64_t>( v );
+               args.outside_char_range[args.count] = v < 0 || v > static_cast<int64_t>( max_char_code );
                value = v;
                break;
             }
             case print_arg_tag::u64: {
                const uint64_t v = reader.read_le<uint64_t>();
                args.integers[args.count] = v;
+               args.outside_char_range[args.count] = v > max_char_code;
                value = v;
                break;
             }
-            case print_arg_tag::i128:
-               value = static_cast<__int128>( reader.read_le<unsigned __int128>() );
+            case print_arg_tag::i128: {
+               const __int128 v = static_cast<__int128>( reader.read_le<unsigned __int128>() );
+               args.outside_char_range[args.count] = v < 0 || v > static_cast<__int128>( max_char_code );
+               value = v;
                break;
-            case print_arg_tag::u128:
-               value = reader.read_le<unsigned __int128>();
+            }
+            case print_arg_tag::u128: {
+               const unsigned __int128 v = reader.read_le<unsigned __int128>();
+               args.outside_char_range[args.count] = v > max_char_code;
+               value = v;
                break;
-            case print_arg_tag::f32:
-               args.is_float[args.count] = true;
-               value = __builtin_bit_cast( float, reader.read_le<uint32_t>() );
+            }
+            case print_arg_tag::f32: {
+               const uint32_t bits = reader.read_le<uint32_t>();
+               args.is_float[args.count]       = true;
+               args.integer_digits[args.count] = float_integer_digits( bits );
+               value = __builtin_bit_cast( float, bits );
                break;
-            case print_arg_tag::f64:
-               args.is_float[args.count] = true;
-               value = __builtin_bit_cast( double, reader.read_le<uint64_t>() );
+            }
+            case print_arg_tag::f64: {
+               const uint64_t bits = reader.read_le<uint64_t>();
+               args.is_float[args.count]       = true;
+               args.integer_digits[args.count] = double_integer_digits( bits );
+               value = __builtin_bit_cast( double, bits );
                break;
+            }
             case print_arg_tag::f128: {
                // Like the chain, print the binary128 value as a double.
                const unsigned __int128 bits = reader.read_le<unsigned __int128>();
                float128_t              v;
                static_assert( sizeof(v) == sizeof(bits) );
                std::memcpy( &v, &bits, sizeof(v) );
-               args.is_float[args.count] = true;
-               value = from_softfloat64( f128_to_f64( v ) );
+               const float64_t as_double = f128_to_f64( v );
+               args.is_float[args.count]       = true;
+               args.integer_digits[args.count] = double_integer_digits( as_double.v );
+               value = from_softfloat64( as_double );
                break;
             }
             case print_arg_tag::boolean: {
@@ -320,7 +422,8 @@ namespace {
                break;
             }
             case print_arg_tag::character:
-               value = static_cast<char>( reader.read_byte() );
+               args.chars[args.count] = print_char{ reader.read_byte() };
+               value = args.chars[args.count];
                break;
             case print_arg_tag::string:
                // No more of a string than it takes to pass the output limit.
@@ -343,8 +446,9 @@ namespace {
       }
    }
 
-   /// Refuses a width or precision above max_width and too much work for fields with a precision, and drops the locale
-   /// flag `L`, reading the replacement fields with the std::format grammar. fmt checks the rest.
+   /// Refuses a width or precision above max_width, too much work for fmt (see count_field) and `{:c}` of an integer
+   /// outside [0, 255], and drops the locale flag `L`, reading the replacement fields with the std::format grammar. fmt
+   /// checks the rest.
    class format_limit_checker {
     public:
       format_limit_checker( std::string_view fmt, print_call& call ) : fmt( fmt ), call( call ), args( call.args ) {}
@@ -427,14 +531,22 @@ namespace {
          return *args.integers[id];
       }
 
-      /// Counts what fmt computes for a field with a precision before the precision cuts it: all of a quoted text, and
-      /// the digits of a floating-point number. Such fields share one limit per call.
-      void add_precision_field( std::size_t id, std::size_t precision, bool quoted ) {
+      /// Counts the work fmt does for a field beyond what it prints, which all fields of a call share one limit for: a
+      /// field that quotes text escapes all of its argument, twice with a width or precision; a floating-point field
+      /// computes the digits of its precision, and in `f` notation also those before the point, with a precision of 6
+      /// when it has none.
+      void count_field( std::size_t id, bool has_width, bool has_precision, std::size_t precision, char type ) {
          if ( id >= args.count )
             return;
-         precision_total += quoted ? args.text_sizes[id] : args.is_float[id] ? precision : 0;
-         if ( precision_total > max_precision_total )
-            fail( sysio_fmt::format( "fields with a precision above {} bytes in total", max_precision_total ) );
+         if ( type == '?' ) {
+            field_work += args.text_sizes[id] * ( has_width || has_precision ? 2 : 1 );
+         } else if ( args.is_float[id] ) {
+            field_work += has_precision ? precision : 0;
+            if ( type == 'f' || type == 'F' )
+               field_work += args.integer_digits[id] + ( has_precision ? 0 : default_fixed_precision );
+         }
+         if ( field_work > max_field_work )
+            fail( sysio_fmt::format( "quoted text and float digits above {} bytes in total", max_field_work ) );
       }
 
       /// Bytes in the UTF-8 character at the next position, from the top bits of its lead byte.
@@ -476,6 +588,7 @@ namespace {
             take();
          if ( peek() == '0' )
             take();
+         const bool has_width = peek() == '{' || at_digit();
          width_or_precision();
          const bool  has_precision = peek() == '.';
          std::size_t precision     = 0;
@@ -487,8 +600,10 @@ namespace {
          }
          if ( peek() == 'L' )
             ++pos; // dropped
-         if ( has_precision )
-            add_precision_field( id, precision, peek() == '?' );
+         const char type = at( type_chars ) ? peek() : '\0';
+         count_field( id, has_width, has_precision, precision, type );
+         if ( type == 'c' && id < args.count && args.outside_char_range[id] )
+            return fail( sysio_fmt::format( "{{:c}} needs an integer in [0, {}]", max_char_code ) );
          if ( at( type_chars ) )
             take();
          if ( peek() != '}' )
@@ -502,7 +617,7 @@ namespace {
       std::string      checked; ///< the part read so far, without `L` flags
       std::size_t      pos             = 0;
       std::size_t      next_automatic  = 0;
-      std::size_t      precision_total = 0; ///< see add_precision_field
+      std::size_t      field_work      = 0; ///< see count_field
    };
 
    /// Formats into `call.out`. fmt reports an error while it reads a field, and then leave_fmt jumps back here: at that

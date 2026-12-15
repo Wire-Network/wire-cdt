@@ -16,6 +16,9 @@ extern "C" {
  *
  *  Buffer sizes the algorithm fixes are exact: any other size fails the action. A call that can meet invalid input
  *  (an invalid point, signature or key) returns -1 for it and 0 on success; a call that cannot returns void.
+ *
+ *  An output buffer may not overlap any other argument: the action fails with "pointers not allowed to alias". Inputs
+ *  may overlap each other, and address 0 is an ordinary address.
  */
 
 /**

@@ -360,7 +360,7 @@ namespace sysio {
     *  @tparam DataStream - Type of datastream buffer
     *  @return DataStream& - Reference to the datastream
     */
-   template<typename DataStream, size_t Size>
+   template<typename DataStream, size_t Size> requires ( !is_console_stream_v<DataStream> )
    inline DataStream& operator<<(DataStream& ds, const fixed_bytes<Size>& d) {
       auto arr = d.extract_as_byte_array();
       ds.write( (const char*)arr.data(), arr.size() );

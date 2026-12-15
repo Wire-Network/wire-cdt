@@ -46,7 +46,7 @@ extern "C" {
  * @brief Access a copy of the currently executing transaction.
  * @param buffer - a buffer to write the current packed transaction to
  * @param size - the size of the buffer, 0 to query the size
- * @return the full size of the packed transaction, whatever `size` is
+ * @return the bytes copied, `min(size, transaction size)`, or the full size of the packed transaction when `size` is 0
  */
 __attribute__((sysio_wasm_import))
 uint32_t read_transaction( char* buffer, uint32_t size );

@@ -22,7 +22,8 @@ extern "C" {
   *  @param producers - Pointer to a buffer of account names; a short buffer receives the first `datalen` bytes
   *  @param datalen - Byte length of buffer; 0 copies nothing and queries the size
   *
-  *  @return uint32_t - The full size of the active producer list in bytes, whatever `datalen` is
+  *  @return uint32_t - The bytes copied, `min(datalen, list size)`, or the full size of the active producer list in
+  *  bytes when `datalen` is 0
   *  @pre `producers` is a pointer to a range of memory at least `datalen` bytes long
   *  @post the passed in `producers` pointer gets the array of active producers.
   *
@@ -30,7 +31,7 @@ extern "C" {
   *
   *  @code
   *  capi_name producers[21];
-  *  uint32_t producers_size = get_active_producers(producers, sizeof(capi_name)*21); // the full size, in bytes
+  *  uint32_t copied = get_active_producers(producers, sizeof(capi_name)*21); // the bytes copied
   *  @endcode
   */
 __attribute__((sysio_wasm_import))

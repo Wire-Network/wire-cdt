@@ -17,7 +17,9 @@
           "codegen error.*bool setpp\\b",
           "codegen error.*bool swpp",
           "codegen error.*bool spp\\b",
-          "codegen error.*bool sendil\\b"
+          "codegen error.*bool sendil\\b",
+          "codegen error.*bool setbcparams\\b",
+          "codegen error.*bool setfin\\b"
         ]
       }
     }

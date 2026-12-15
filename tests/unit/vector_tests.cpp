@@ -4,10 +4,25 @@
  */
 
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <vector>
 
 #include <sysio/tester.hpp>
+
+/// Fills every new block with a byte that is not 0: the native heap starts as zeros, so a vector that grew into new
+/// memory without filling it would still read zeros.
+void* operator new( std::size_t size ) {
+   constexpr int fresh_byte = 0xa5;
+   void*         block      = std::malloc( size );
+   if ( block != nullptr )
+      std::memset( block, fresh_byte, size );
+   return block;
+}
+
+void operator delete( void* block ) noexcept { std::free( block ); }
+
+void operator delete( void* block, std::size_t ) noexcept { std::free( block ); }
 
 namespace {
    /// An enum is not an arithmetic type, so a vector constructs its elements one at a time.

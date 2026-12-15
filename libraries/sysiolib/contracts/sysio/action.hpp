@@ -196,7 +196,7 @@ namespace sysio {
     *  @ingroup action
     *  @param msg - a pointer where up to length bytes of the current action data will be copied
     *  @param len - len of the current action data to be copied, 0 to report required size
-    *  @return the full size of the action data, which is more than the bytes copied to msg if len is smaller
+    *  @return the bytes copied, `min(len, size)`, or the full size of the action data when `len` is 0
     *  @pre `msg` is a valid pointer to a range of memory at least `len` bytes long
     *  @post `msg` holds the first `len` bytes of the packed action data, or all of it if that is smaller
     */

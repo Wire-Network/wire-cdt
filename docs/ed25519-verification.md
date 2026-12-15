@@ -56,8 +56,8 @@ bool verify_pair(const char* message, uint32_t message_size,
                  const std::array<char, signature_size>& second_signature,
                  const std::array<char, public_key_size>& second_key) {
    const std::array<sysio::ed25519_signature_view, 2> entries{{
-      {{message, message_size}, first_signature, first_key},
-      {{message, message_size}, second_signature, second_key}
+      {.message = {message, message_size}, .signature = first_signature, .public_key = first_key},
+      {.message = {message, message_size}, .signature = second_signature, .public_key = second_key}
    }};
    return sysio::ed25519_verify_batch(entries) == verification_success;
 }
@@ -85,8 +85,8 @@ Mixed-order public keys can verify; this API does not require prime-order subgro
 membership. See the [node acceptance rules](https://github.com/Wire-Network/wire-sysio/blob/master/docs/ed25519-verification.md)
 for the exact consensus policy.
 
-The node provides a six-argument import, with pointer/length pairs for signature,
-public key, and message, returning an `i32` result. It is available from genesis.
+The node provides a six-argument import, with pointer/length pairs for message,
+signature, and public key, returning an `i32` result. It is available from genesis.
 Contracts using this API require a node that provides the import. Existing
 digest-recovery APIs retain their behavior.
 

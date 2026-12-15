@@ -12,6 +12,7 @@ set_privileged  : yes
 #include <sysio/action.hpp>
 #include <sysio/crypto.hpp>
 #include <sysio/fixed_bytes.hpp>
+#include <sysio/instant_finality.hpp>
 #include <sysio/privileged.hpp>
 #include <sysio/producer_schedule.hpp>
 
@@ -33,7 +34,6 @@ extern "C" __attribute__((sysio_wasm_import)) int32_t kv_idx_erase(uint32_t tabl
 extern "C" __attribute__((sysio_wasm_import)) int32_t kv_idx_update(uint32_t table_id, uint64_t payer, const void* pri_key, uint32_t pri_key_size, const void* old_sec_key, uint32_t old_sec_key_size, const void* new_sec_key, uint32_t new_sec_key_size);
 
 extern "C" __attribute__((sysio_wasm_import)) void set_proposed_producers( const char*, uint32_t );
-extern "C" __attribute__((sysio_wasm_import)) void set_wasm_parameters_packed(const void*, std::size_t);
 extern "C" __attribute__((sysio_wasm_import)) void set_parameters_packed( const char* params, uint32_t params_size );
 
 extern "C" __attribute__((sysio_wasm_import)) void send_inline(char *serialized_action, size_t size);
@@ -121,6 +121,18 @@ public:
    ACTION_TYPE
    bool sendil(){
       send_inline(NULL, 0);
+      return true;
+   }
+   ACTION_TYPE
+   bool setbcparams(){
+      sysio::blockchain_parameters params;
+      sysio::get_blockchain_parameters( params );
+      sysio::set_blockchain_parameters( params );
+      return true;
+   }
+   ACTION_TYPE
+   bool setfin(){
+      sysio::set_finalizers( sysio::finalizer_policy{} );
       return true;
    }
 };

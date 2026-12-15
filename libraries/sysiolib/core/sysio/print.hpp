@@ -5,6 +5,7 @@
 #pragma once
 
 #include "check.hpp"
+#include "serialize.hpp"
 #include "varint.hpp"
 
 // The CDT's own copy of fmt's compile-time format check, see fmt/README.md. Its names are all its own, so a contract
@@ -12,6 +13,7 @@
 #define SYSIO_FMT_USE_LOCALE 0
 #include "fmt/base.h"
 
+#include <bit>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -125,14 +127,25 @@ namespace sysio {
    };
 
    namespace print_detail {
-      /// Packed arguments up to this size are built on the stack; larger ones on the heap.
+      /// Packed arguments up to this size are built on the stack; larger ones in one reused heap buffer.
       inline constexpr std::size_t max_stack_args_size = 512;
+
+      /// The most of a text argument packed: the chain reads one byte past its 4 KiB output limit and no more.
+      inline constexpr uint32_t max_text_size = 4 * 1024 + 1;
+
+      /// The most of a `bytes` argument packed: one byte past the chain's 2 KiB limit for the bytes of one call.
+      inline constexpr uint32_t max_bytes_size = 2 * 1024 + 1;
 
       /// The most arguments the host formats in one call; it prints an error marker past it.
       inline constexpr std::size_t max_args = 128;
 
       /// Size of a packed tag.
       inline constexpr uint32_t tag_size = 1;
+
+      /// The most of a text or bytes value one piece of a whole-value print packs: its tag, size and data fill
+      /// the stack buffer.
+      inline constexpr uint32_t max_piece_size = static_cast<uint32_t>( max_stack_args_size ) - tag_size -
+         detail::varint::unsigned_int_size( static_cast<uint32_t>( max_stack_args_size ) );
 
       /// Size of a packed `f128` value.
       inline constexpr uint32_t f128_size = 16;
@@ -163,12 +176,14 @@ namespace sysio {
          return out;
       }
 
-      /// Writes the unsigned integer `value`, up to 64 bits, little-endian and returns the end.
+      /// Writes the unsigned integer `value`, up to 64 bits, little-endian and returns the end. One unaligned store:
+      /// the targets are little-endian, so the value's bytes are the wire bytes. `std::memcpy` would be a host call.
       template <typename UInt>
       inline char* put_le( char* out, UInt value ) {
          static_assert( std::is_unsigned_v<UInt> && sizeof(UInt) <= sizeof(uint64_t) );
-         for ( std::size_t i = 0; i < sizeof(UInt); ++i )
-            out[i] = static_cast<char>( value >> ( bits_per_byte * i ) );
+         static_assert( std::endian::native == std::endian::little );
+         struct __attribute__((packed, may_alias)) unaligned { UInt value; };
+         reinterpret_cast<unaligned*>( out )->value = value;
          return out + sizeof(UInt);
       }
 
@@ -201,6 +216,25 @@ namespace sysio {
       inline uint32_t to_wire_size( uint64_t size ) {
          sysio::check( fits_wire_size( size ), "print_fmt: arguments are larger than 4 GiB" );
          return static_cast<uint32_t>( size );
+      }
+
+      /// The size of a value packed with at most `limit` of its `size` bytes.
+      constexpr uint32_t packed_part( std::size_t size, uint32_t limit ) {
+         return size < limit ? static_cast<uint32_t>( size ) : limit;
+      }
+
+      /// A buffer of at least `size` bytes for the arguments of one call, reused by every call: the default
+      /// allocator never releases memory, so one buffer per call would grow the heap with every large print.
+      inline char* reusable_args_buffer( uint32_t size ) {
+         static char*    buffer   = nullptr;
+         static uint32_t capacity = 0;
+         if ( size > capacity ) {
+            std::free( buffer );
+            buffer = static_cast<char*>( std::malloc( size ) );
+            sysio::check( buffer != nullptr, "print_fmt: argument buffer allocation failed" );
+            capacity = size;
+         }
+         return buffer;
       }
 
       /// A character type: never packed as an integer.
@@ -289,16 +323,10 @@ namespace sysio {
             const uint64_t total = ( ( uint64_t{ tag_size } + value_size( values ) ) + ... );
             const uint32_t args_size = to_wire_size( total );
             char stack_args[max_stack_args_size];
-            char* args = stack_args;
-            if ( args_size > max_stack_args_size ) {
-               args = static_cast<char*>( std::malloc( args_size ) );
-               sysio::check( args != nullptr, "print_fmt: argument buffer allocation failed" );
-            }
-            char* out = args;
+            char* args = args_size > max_stack_args_size ? reusable_args_buffer( args_size ) : stack_args;
+            char* out  = args;
             ( ( out = pack_arg( out, values ) ), ... );
             internal_use_do_not_use::print_fmt( format.data(), format_size, args, args_size );
-            if ( args != stack_args )
-               std::free( args );
          }
       }
 
@@ -424,15 +452,16 @@ namespace sysio {
       }
    };
 
-   /// `std::string_view` packs as `string`.
+   /// `std::string_view` packs as `string`, at most `print_detail::max_text_size` of it.
    template <>
    struct print_arg_traits<std::string_view> {
       static constexpr print_arg_tag tag = print_arg_tag::string;
       static uint64_t size( std::string_view value ) {
-         return print_detail::counted_size( print_detail::to_wire_size( value.size() ) );
+         return print_detail::counted_size( print_detail::packed_part( value.size(), print_detail::max_text_size ) );
       }
       static char* pack( char* out, std::string_view value ) {
-         return print_detail::put_counted( out, value.data(), print_detail::to_wire_size( value.size() ) );
+         return print_detail::put_counted( out, value.data(),
+                                           print_detail::packed_part( value.size(), print_detail::max_text_size ) );
       }
    };
 
@@ -471,15 +500,17 @@ namespace sysio {
       }
    };
 
-   /// A span of bytes (`char`, `unsigned char`, `signed char` or `std::byte` elements) packs as `bytes`.
+   /// A span of bytes (`char`, `unsigned char`, `signed char` or `std::byte` elements) packs as `bytes`, at most
+   /// `print_detail::max_bytes_size` of it.
    template <typename T, std::size_t Extent>
    struct print_arg_traits<std::span<T, Extent>, std::enable_if_t<print_detail::is_byte_v<T>>> {
       static constexpr print_arg_tag tag = print_arg_tag::bytes;
       static uint64_t size( std::span<T, Extent> value ) {
-         return print_detail::counted_size( print_detail::to_wire_size( value.size() ) );
+         return print_detail::counted_size( print_detail::packed_part( value.size(), print_detail::max_bytes_size ) );
       }
       static char* pack( char* out, std::span<T, Extent> value ) {
-         return print_detail::put_counted( out, value.data(), print_detail::to_wire_size( value.size() ) );
+         return print_detail::put_counted( out, value.data(),
+                                           print_detail::packed_part( value.size(), print_detail::max_bytes_size ) );
       }
    };
 
@@ -516,13 +547,16 @@ namespace sysio {
     *  host ignores the `L` (locale) flag.
     *
     *  A call takes at most 128 arguments and prints at most 4 KiB: longer output is cut and ends with an error marker.
-    *  It prints only the marker for a format string above 4 KiB or `bytes` arguments above 2 KiB in total. Fields with
-    *  a precision share a limit of 4 KiB per call: a floating-point field counts its precision (`{:.17}` counts 17),
-    *  and a field that quotes text (`{:.8?}`) counts its whole argument, up to 4 KiB. Some specs compile but also print
-    *  the marker: `p`, a width or precision above 1024, a dynamic one taken from a `bool`, `char` or 128-bit integer,
-    *  and a fill that is not valid UTF-8.
+    *  It prints only the marker for a format string above 4 KiB or `bytes` arguments above 2 KiB in total. The fields
+    *  of a call share a limit of 4 KiB: a field that quotes text counts its argument, up to 4 KiB (`{:?}`), and twice
+    *  with a width or precision (`{:.8?}`); a floating-point field counts its precision (`{:.17}` counts 17), and in
+    *  `f` or `F` notation also its digits before the point, and 6 without a precision (`{:f}` of 1000.0 counts 10).
+    *  Some specs compile but also print the marker: `p`, a width or precision above 1024, a dynamic one taken from a
+    *  `bool`, `char` or 128-bit integer, `{:c}` of an integer outside [0, 255], and a fill that is not valid UTF-8.
     *
-    *  `{:c}` prints an integer as its low byte. An `f128` prints as a `double`.
+    *  A string argument packs at most its first 4097 bytes and a bytes argument its first 2049, one past each limit:
+    *  `print`, `printl` and `printhex` print one long text or bytes value whole, in as many calls as it takes. An `f128`
+    *  prints as a `double`.
     *
     *  The argument types are those `print_arg_traits` describes: integers up to 128 bits, `float`, `double`,
     *  `long double`, `bool`, `char`, strings (`std::string`, `std::string_view`, `const char*`, `char` arrays),
@@ -561,6 +595,27 @@ namespace sysio {
       /// A type that prints itself through a `print()` member.
       template <typename T>
       concept member_print = requires( T&& value ) { value.print(); };
+
+      /// The type a `print_fmt` argument packs as.
+      template <print_arg T>
+      using direct_t = std::remove_cvref_t<decltype( to_direct( std::declval<const std::remove_cvref_t<T>&>() ) )>;
+
+      /// A `print_fmt` argument that packs as text.
+      template <typename T>
+      concept text_arg = print_arg<T> && std::convertible_to<const direct_t<T>&, std::string_view>;
+
+      static_assert( tag_size + counted_size( max_piece_size ) == max_stack_args_size );
+
+      /// Prints all of `value`, a `std::string_view` or a span of bytes, in pieces that each pack on the stack, so
+      /// neither one call's 4 KiB output limit nor the cap on a packed argument cuts it.
+      template <typename Sequence>
+      inline void print_whole( Sequence value ) {
+         while ( !value.empty() ) {
+            const std::size_t piece = value.size() < max_piece_size ? value.size() : max_piece_size;
+            sysio::print_fmt( "{}", Sequence( value.data(), piece ) );
+            value = Sequence( value.data() + piece, value.size() - piece );
+         }
+      }
    } // namespace print_detail
 
    /// Prints a scalar, which may be a bit-field.
@@ -569,12 +624,15 @@ namespace sysio {
       sysio::print_fmt( "{}", value );
    }
 
-   /// Prints one value that is not a scalar: a `print_fmt` argument, or a type with a `print()` member.
+   /// Prints one value that is not a scalar: a `print_fmt` argument, or a type with a `print()` member. Text prints
+   /// whole, in as many `print_fmt` calls as it needs.
    template <typename T>
       requires ( !print_detail::scalar_arg<std::remove_cvref_t<T>> &&
                  ( print_detail::print_arg<T> || print_detail::member_print<T> ) )
    inline void print( T&& value ) {
-      if constexpr ( print_detail::print_arg<T> )
+      if constexpr ( print_detail::text_arg<T> )
+         print_detail::print_whole<std::string_view>( print_detail::to_direct( value ) );
+      else if constexpr ( print_detail::print_arg<T> )
          sysio::print_fmt( "{}", std::forward<T>( value ) );
       else
          value.print();
@@ -591,7 +649,9 @@ namespace sysio {
       template <typename T>
       inline void print_one( T&& value ) {
          constexpr bool is_const = std::is_const_v<std::remove_reference_t<T>>;
-         if constexpr ( print_arg<T> )
+         if constexpr ( text_arg<T> )
+            print_whole<std::string_view>( to_direct( value ) );
+         else if constexpr ( print_arg<T> )
             sysio::print_fmt( "{}", std::forward<T>( value ) );
          else if constexpr ( member_print<T> && !( is_const && free_print<T> ) )
             value.print();
@@ -645,25 +705,25 @@ namespace sysio {
    }
 
    /**
-    *  Prints a block of bytes in lowercase hexadecimal
+    *  Prints a block of bytes in lowercase hexadecimal, all of it, in as many `print_fmt` calls as it needs
     *
     *  @ingroup console
     *  @param ptr  - pointer to bytes of interest
     *  @param size - number of bytes to print
     */
    inline void printhex( const void* ptr, uint32_t size ) {
-      sysio::print_fmt( "{}", std::span<const unsigned char>( static_cast<const unsigned char*>( ptr ), size ) );
+      print_detail::print_whole( std::span<const unsigned char>( static_cast<const unsigned char*>( ptr ), size ) );
    }
 
    /**
-    *  Prints string to a given length
+    *  Prints `len` characters of a string, all of them, in as many `print_fmt` calls as it needs
     *
     *  @ingroup console
     *  @param ptr - a string
     *  @param len - number of chars to print
     */
    inline void printl( const char* ptr, size_t len ) {
-      sysio::print_fmt( "{}", std::string_view( ptr, len ) );
+      print_detail::print_whole( std::string_view( ptr, len ) );
    }
 
    /**
@@ -672,6 +732,10 @@ namespace sysio {
     * @ingroup console
     */
    class iostream {};
+
+   /// The serialization `operator<<` overloads do not take `iostream`, so `sysio::cout << value` prints any value.
+   template <>
+   inline constexpr bool is_console_stream_v<iostream> = true;
 
    /// @cond OPERATORS
 

@@ -64,8 +64,8 @@ public:
 
    [[sysio::action]] uint64_t retval(uint64_t value) { return value + 1; }
 
-   /// Reads its own action data into a buffer shorter than it: the call returns the full size and fills the buffer with
-   /// the first bytes, writing nothing past it.
+   /// Reads its own action data into a buffer shorter than it: the call returns the bytes copied, as on Antelope, and
+   /// fills the buffer with the first bytes, writing nothing past it.
    [[sysio::action]] void shortread(name nm, uint64_t value) {
       constexpr uint32_t full_size  = sizeof(name) + sizeof(uint64_t);
       constexpr uint32_t short_size = 5;
@@ -75,7 +75,7 @@ public:
       check(sysio::read_action_data(nullptr, 0) == full_size, "a size query returns the size");
       char part[full_size];
       std::memset(part, untouched, sizeof(part));
-      check(sysio::read_action_data(part, short_size) == full_size, "a short read returns the full size");
+      check(sysio::read_action_data(part, short_size) == short_size, "a short read returns the bytes copied");
       check(std::memcmp(part, full, short_size) == 0, "a short read copies the first bytes");
       for (uint32_t i = short_size; i < full_size; ++i)
          check(part[i] == untouched, "a short read writes nothing past the buffer");

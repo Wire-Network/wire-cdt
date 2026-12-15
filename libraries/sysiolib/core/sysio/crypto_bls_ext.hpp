@@ -1,5 +1,6 @@
 #pragma once
 
+#include "check.hpp"
 #include "crypto.hpp"
 
 #include "fixed_bytes.hpp"
@@ -242,10 +243,9 @@ namespace sysio {
     }
 
     /// G1 weighted sum of `num` points and scalars: `res = sum(g1_points[i] * scalars[i])`. Returns -1 for an
-    /// invalid point or for `num == 0` (which never reaches the host, where it would fail the action), else 0.
+    /// invalid point, else 0. `num == 0` fails the action, as the host does.
     inline int32_t bls_g1_weighted_sum(const bls_g1 g1_points[], const bls_scalar scalars[], uint32_t num, bls_g1& res) {
-        if (num == 0)
-           return return_code::failure;
+        sysio::check(num != 0, "bls_g1_weighted_sum: no points");
         return internal_use_do_not_use::bls_g1_weighted_sum(
             g1_points[0].data(), num * g1_points[0].size(),
             scalars[0].data(), num * scalars[0].size(),
@@ -254,10 +254,9 @@ namespace sysio {
     }
 
     /// G2 weighted sum of `num` points and scalars: `res = sum(g2_points[i] * scalars[i])`. Returns -1 for an
-    /// invalid point or for `num == 0` (which never reaches the host, where it would fail the action), else 0.
+    /// invalid point, else 0. `num == 0` fails the action, as the host does.
     inline int32_t bls_g2_weighted_sum(const bls_g2 g2_points[], const bls_scalar scalars[], uint32_t num, bls_g2& res) {
-        if (num == 0)
-           return return_code::failure;
+        sysio::check(num != 0, "bls_g2_weighted_sum: no points");
         return internal_use_do_not_use::bls_g2_weighted_sum(
             g2_points[0].data(), num * g2_points[0].size(),
             scalars[0].data(), num * scalars[0].size(),
@@ -266,11 +265,9 @@ namespace sysio {
     }
 
     /// Pairing of `num` G1/G2 pairs: `res = prod(e(g1_points[i], g2_points[i]))`. Returns -1 for an invalid point,
-    /// which here includes one outside the r-order subgroup, or for `num == 0` (which never reaches the host, where it
-    /// would fail the action), else 0.
+    /// which here includes one outside the r-order subgroup, else 0. `num == 0` fails the action, as the host does.
     inline int32_t bls_pairing(const bls_g1 g1_points[], const bls_g2 g2_points[], const uint32_t num, bls_gt& res) {
-        if (num == 0)
-           return return_code::failure;
+        sysio::check(num != 0, "bls_pairing: no points");
         return internal_use_do_not_use::bls_pairing(
             g1_points[0].data(), num * g1_points[0].size(),
             g2_points[0].data(), num * g2_points[0].size(),

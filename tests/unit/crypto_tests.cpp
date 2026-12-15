@@ -319,6 +319,13 @@ SYSIO_TEST_BEGIN(bls_key_dedupe_test)
    CHECK_EQUAL( null_twice.is_valid(), false )
    const sysio::block_signing_authority_v0 distinct{ threshold, { { high_key, weight }, { low_key, weight } } };
    CHECK_EQUAL( distinct.is_valid(), true )
+   // The chain takes at most 5 keys in one authority.
+   sysio::block_signing_authority_v0 most{ threshold, {} };
+   for ( uint8_t b = 1; b <= sysio::block_signing_authority_v0::max_keys; ++b )
+      most.keys.push_back( { bls_value<public_key>( first_byte, b ), weight } );
+   CHECK_EQUAL( most.is_valid(), true )
+   most.keys.push_back( { bls_value<public_key>( first_byte, high ), weight } );
+   CHECK_EQUAL( most.is_valid(), false )
 
    // --- std::hash / std::unordered_set: equal bytes hash alike, and every null holder hashes alike ---
    using key_hash = std::hash<sysio::bls_public_key>;

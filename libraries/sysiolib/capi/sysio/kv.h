@@ -30,6 +30,9 @@ extern "C" {
  *  - One read buffer rule: a zero-size buffer skips the copy, a short buffer truncates, and an offset at
  *    or past the end copies nothing. On kv_status_ok the size outputs report the full stored sizes in
  *    every one of those cases; on any other status both are 0. They are always written.
+ *  - An output (a read buffer or a size output) may not overlap any other argument: the call aborts with
+ *    "pointers not allowed to alias" before it reads or writes anything. Inputs may overlap each other.
+ *    Address 0 is an ordinary address.
  *  - An iterator's position is a key, not a row. Reads return the row stored at the current key, or
  *    kv_status_no_row if there is none. next and prev move strictly past that key whether or not its
  *    row is still there.

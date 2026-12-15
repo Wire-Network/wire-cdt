@@ -86,9 +86,9 @@ extern "C" __attribute__((noreturn)) void abort() {
 // is part of the contract-facing API.
 
 /// The console output hook of cdt-musl's stdio: printf's _putchar and __stdio_write call it with each chunk of
-/// output. One print_fmt call per chunk.
+/// output. The chunk prints whole.
 extern "C" void prints_l( const char* text, size_t size ) {
-   sysio::print_fmt( "{}", std::string_view( text, size ) );
+   sysio::printl( text, size );
 }
 
 /// The assert hook of cdt-libcxx: its __cxa_pure_virtual calls sysio_assert(false, "pure virtual method called").
@@ -106,6 +106,9 @@ namespace sysio {
 
    // producer_schedule.hpp
    bool block_signing_authority_v0::is_valid()const {
+      if( keys.size() > max_keys )
+         return false; // more keys than the chain takes
+
       uint32_t sum_weights = 0;
       std::set<sysio::public_key> unique_keys;
 

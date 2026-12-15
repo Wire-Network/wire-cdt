@@ -36,6 +36,13 @@ extern "C" {
    void set_parameters_packed( const char* packed_parameters, uint32_t packed_parameters_size ) {
       return intrinsics::get().call<intrinsics::set_parameters_packed>(packed_parameters, packed_parameters_size);
    }
+   uint32_t get_wasm_parameters_packed( char* packed_parameters, uint32_t packed_parameters_size, uint32_t max_version ) {
+      return intrinsics::get().call<intrinsics::get_wasm_parameters_packed>(packed_parameters, packed_parameters_size,
+                                                                             max_version);
+   }
+   void set_wasm_parameters_packed( const char* packed_parameters, uint32_t packed_parameters_size ) {
+      return intrinsics::get().call<intrinsics::set_wasm_parameters_packed>(packed_parameters, packed_parameters_size);
+   }
    bool is_privileged( capi_name account ) {
       return intrinsics::get().call<intrinsics::is_privileged>(account);
    }

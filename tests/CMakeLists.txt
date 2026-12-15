@@ -87,6 +87,10 @@ configure_file(${CMAKE_CURRENT_SOURCE_DIR}/unit/version_tests.sh ${CMAKE_BINARY_
 add_test(NAME version_tests COMMAND ${CMAKE_BINARY_DIR}/tests/unit/version_tests.sh "${VERSION_FULL}" WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 set_property(TEST version_tests PROPERTY LABELS unit_tests)
 
+configure_file(${CMAKE_CURRENT_SOURCE_DIR}/unit/native_print_division_tests.sh ${CMAKE_BINARY_DIR}/tests/unit/native_print_division_tests.sh COPYONLY)
+add_test(NAME native_print_division_tests COMMAND ${CMAKE_BINARY_DIR}/tests/unit/native_print_division_tests.sh "${CMAKE_BINARY_DIR}" WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+set_property(TEST native_print_division_tests PROPERTY LABELS unit_tests)
+
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/unit/abi_version_tests.sh ${CMAKE_BINARY_DIR}/tests/unit/abi_version_tests.sh COPYONLY)
 add_test(NAME abi_version_tests COMMAND ${CMAKE_BINARY_DIR}/tests/unit/abi_version_tests.sh "${CMAKE_BINARY_DIR}" "${CMAKE_SOURCE_DIR}" "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/include" WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 set_property(TEST abi_version_tests PROPERTY LABELS unit_tests)

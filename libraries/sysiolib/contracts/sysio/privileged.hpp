@@ -4,6 +4,9 @@
 #include "../../core/sysio/crypto.hpp"
 #include "../../core/sysio/name.hpp"
 #include "../../core/sysio/serialize.hpp"
+#include "../../core/sysio/check.hpp"
+
+#include <cstring>
 
 namespace sysio {
 
@@ -33,6 +36,13 @@ namespace sysio {
 
          __attribute__((sysio_wasm_import))
          void preactivate_feature( const char* feature_digest, uint32_t feature_digest_len );
+
+         __attribute__((sysio_wasm_import))
+         uint32_t get_wasm_parameters_packed( char* packed_parameters, uint32_t packed_parameters_size,
+                                              uint32_t max_version );
+
+         __attribute__((sysio_wasm_import))
+         void set_wasm_parameters_packed( const char* packed_parameters, uint32_t packed_parameters_size );
       }
    }
 
@@ -40,6 +50,9 @@ namespace sysio {
    *  @defgroup privileged Privileged
    *  @ingroup contracts
    *  @brief Defines C++ Privileged API
+   *
+   *  The functions that change chain state need a privileged contract. `is_privileged`, `get_resource_limits`,
+   *  `get_blockchain_parameters` and `get_wasm_parameters` only read, and any contract may call them.
    */
 
    /**
@@ -206,6 +219,74 @@ namespace sysio {
     *  @param params - It will be replaced with the retrieved blockchain params
     */
    void get_blockchain_parameters(sysio::blockchain_parameters& params);
+
+   /**
+    *  The limits on contract WebAssembly modules, as `get_wasm_parameters_packed` and `set_wasm_parameters_packed`
+    *  pack them after their version
+    *
+    *  @ingroup privileged
+    */
+   struct wasm_parameters {
+      uint32_t max_mutable_global_bytes; ///< bytes of mutable globals: 4 for an i32 or f32, 8 for an i64 or f64
+      uint32_t max_table_elements;       ///< elements of a table
+      uint32_t max_section_elements;     ///< elements of each section
+      uint32_t max_linear_memory_init;   ///< bytes of memory data segments may initialize, from address 0
+      uint32_t max_func_local_bytes;     ///< bytes of a function's parameters and locals
+      uint32_t max_nested_structures;    ///< nesting depth of structured control instructions, the function included
+      uint32_t max_symbol_bytes;         ///< bytes of an import or export name
+      uint32_t max_module_bytes;         ///< bytes of a module
+      uint32_t max_code_bytes;           ///< bytes of a function body
+      uint32_t max_pages;                ///< 64 KiB pages of linear memory
+      uint32_t max_call_depth;           ///< functions on the stack
+
+      SYSLIB_SERIALIZE( wasm_parameters, (max_mutable_global_bytes)(max_table_elements)(max_section_elements)
+                        (max_linear_memory_init)(max_func_local_bytes)(max_nested_structures)(max_symbol_bytes)
+                        (max_module_bytes)(max_code_bytes)(max_pages)(max_call_depth) )
+   };
+
+   namespace privileged_detail {
+      /// The version `get_wasm_parameters_packed` and `set_wasm_parameters_packed` pack before the limits.
+      inline constexpr uint32_t wasm_parameters_version = 0;
+
+      /// The packed size: the version, then the limits.
+      inline constexpr uint32_t packed_wasm_parameters_size = sizeof( uint32_t ) + sizeof( wasm_parameters );
+
+      static_assert( sizeof( wasm_parameters ) == 11 * sizeof( uint32_t ), "wasm_parameters packs as its bytes" );
+   }
+
+   /**
+    *  Set the limits on contract WebAssembly modules, through `set_wasm_parameters_packed`
+    *
+    *  @ingroup privileged
+    *  @param params - the new limits
+    */
+   inline void set_wasm_parameters( const wasm_parameters& params ) {
+      char packed[privileged_detail::packed_wasm_parameters_size];
+      std::memcpy( packed, &privileged_detail::wasm_parameters_version, sizeof( uint32_t ) );
+      std::memcpy( packed + sizeof( uint32_t ), &params, sizeof( params ) );
+      internal_use_do_not_use::set_wasm_parameters_packed( packed, sizeof( packed ) );
+   }
+
+   /**
+    *  Retrieve the limits on contract WebAssembly modules, through `get_wasm_parameters_packed`
+    *
+    *  Fails the action if the chain's reply is not version 0 of the limits.
+    *
+    *  @ingroup privileged
+    *  @return the current limits
+    */
+   inline wasm_parameters get_wasm_parameters() {
+      char packed[privileged_detail::packed_wasm_parameters_size];
+      const uint32_t size = internal_use_do_not_use::get_wasm_parameters_packed(
+         packed, sizeof( packed ), privileged_detail::wasm_parameters_version );
+      uint32_t version = 0;
+      std::memcpy( &version, packed, sizeof( version ) );
+      sysio::check( size == sizeof( packed ) && version == privileged_detail::wasm_parameters_version,
+                    "get_wasm_parameters: unexpected reply" );
+      wasm_parameters params;
+      std::memcpy( &params, packed + sizeof( uint32_t ), sizeof( params ) );
+      return params;
+   }
 
     /**
     *  Get the resource limits of an account

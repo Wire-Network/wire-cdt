@@ -664,6 +664,7 @@ Antelope; what changed is only *who* the payment lands on by default.
 | `get_ram_usage(account) → int64_t` | Bytes currently used by an account. `<sysio/system.h>`. |
 | `get_permission_lower_bound(account, permission, buffer, size)` | Iterate an account's permissions from a starting point. `<sysio/permission.h>`. |
 | `blake2b_256(data, data_len, hash, hash_len)` | BLAKE2b-256 hash. `<sysio/crypto_ext.h>`. (`blake2_f`, the compression-function primitive, is in both.) |
+| `ed25519_verify(msg, msg_len, sig, 64, pub, 32)` | Ed25519 signature verification over the message bytes. `<sysio/crypto_ext.h>`; the C++ span wrapper is `ed25519_verify(message, signature, public_key)`. See [ed25519-verification.md](ed25519-verification.md). |
 | `print_fmt(fmt, fmt_len, args, args_len)` | `std::format`-style console output in one call. Use it through `sysio::print_fmt` / `sysio::print`; see [Printing](#printing). |
 
 ### Removed on Wire
@@ -703,8 +704,16 @@ still provides:
 call, and the `provided_delay` argument from a call to the C++ overload.
 
 Every buffer is a pointer and a length, and a buffer whose size the function fixes must have exactly that size or the
-action fails. A function whose output size varies copies as much as fits and returns the full size, so a zero-size
-call is the size query. The C API headers carry the exact signatures; the changes from Antelope:
+action fails. A function whose output size varies copies as much of it as fits. `read_action_data`,
+`read_transaction` and `get_active_producers` return the bytes copied, as on Antelope, and the full size for a
+zero-size buffer; the others return the full size, so a zero-size call is the size query. Where Antelope left a short
+buffer untouched (`get_action`, `get_code_hash`, `get_wasm_parameters_packed`), Wire writes the first bytes, and
+`get_parameters_packed` no longer fails the action on a short buffer.
+
+An output buffer may not overlap any other buffer of the same call: the action fails with `pointers not allowed to
+alias`. Inputs may overlap each other. Address 0 is an ordinary address, valid for any buffer.
+
+The C API headers carry the exact signatures; the changes from Antelope:
 
 | Function(s) | Change |
 |---|---|
@@ -715,10 +724,11 @@ call is the size query. The C API headers carry the exact signatures; the change
 | `recover_key`, `assert_recover_key` | Take the digest as a pointer and its length (32). `recover_key` returns -1 for a malformed or unrecoverable signature. |
 | `is_feature_activated`, `preactivate_feature` | Take the digest as a pointer and its length (32). |
 | `k1_recover` | Digest first: `k1_recover(digest, 32, sig, 65, pub, 65)`, in C and C++. |
-| `ed25519_verify` | Message first: `ed25519_verify(msg, msg_len, sig, 64, pub, 32)`; the C++ span wrapper is `ed25519_verify(message, signature, public_key)`. |
 | `blake2_f`, `blake2b_256`, `bls_fp_mod` | Return nothing; a wrong size fails the action. |
-| `bls_g1_weighted_sum`, `bls_g2_weighted_sum`, `bls_pairing` | No count argument: the host derives it from the spans. |
-| `alt_bn128_add`, `alt_bn128_mul`, `alt_bn128_pair` | A wrong size fails the action. The results are unchanged: 0 on success, -1 for an invalid point, and 1 from `alt_bn128_pair` if the pairing check does not hold. |
+| `bls_g1_weighted_sum`, `bls_g2_weighted_sum`, `bls_pairing` | No count argument: the host derives it from the spans. An empty list fails the action, in C++ (`num == 0`) as in C. |
+| `alt_bn128_add`, `alt_bn128_mul`, `alt_bn128_pair` | A wrong size fails the action, where Antelope returned -1. The results are unchanged: 0 on success, -1 for an invalid point, and 1 from `alt_bn128_pair` if the pairing check does not hold. |
+| `mod_exp` | A result buffer whose size is not the modulus size fails the action, where Antelope returned -1. An empty modulus still returns -1. |
+| `is_privileged`, `get_resource_limits`, `get_parameters_packed`, `get_wasm_parameters_packed` | Any contract may call them; they no longer need a privileged account. The setters still do. |
 | `bls_pairing` | Also returns -1 for a point outside the r-order subgroup. |
 | `sysio::blockchain_parameters` | Drops `max_transaction_delay`, as the chain's configuration does. |
 
@@ -728,11 +738,10 @@ Everything else you already use is present with the same signature: `require_aut
 `has_auth`, `require_recipient`, `is_account`, `send_inline`,
 `read_action_data`, `action_data_size`, `current_receiver`, `get_sender`,
 `get_code_hash`, `set_action_return_value`, `current_time`, `get_block_num`, `read_transaction`,
-`check_transaction_authorization`, the `privileged.h` accessors that remain
-(`get_resource_limits`, `set_resource_limits`, `get_parameters_packed`, `set_parameters_packed`,
-`is_privileged`, `set_privileged` — but not `set_kv_parameters_packed`, removed above), `set_finalizers`,
-`sha3` and `keccak` with their `assert_` forms (`assert_sha3`, `assert_keccak`, both in
-`<sysio/crypto_ext.hpp>`), `alt_bn128_add`/`_mul`, `mod_exp`, and the BLS functions not listed above.
+`get_active_producers`, `check_transaction_authorization`, the `privileged.h` functions that remain
+(`set_resource_limits`, `set_parameters_packed`, `set_wasm_parameters_packed`, `set_privileged` — but not
+`set_kv_parameters_packed`, removed above), `set_finalizers`, `sha3` and `keccak` with their `assert_` forms
+(`assert_sha3`, `assert_keccak`, both in `<sysio/crypto_ext.hpp>`), and the BLS functions not listed above.
 
 ### Stricter arguments
 
@@ -747,7 +756,7 @@ meaning later. `check()` and the other wrappers already pass valid values. These
 | `struct_version` on `get_code_hash`, `max_version` on `get_wasm_parameters_packed` | 0 only | the action fails |
 | error code on `sysio_assert_code` | a value below the reserved range (`generic_system_error`) | the action fails with a restricted-error-code failure instead of carrying the code |
 | Packed arguments such as `send_inline` data | exactly the packed value, with no trailing bytes | the action fails, or `recover_key` returns -1 |
-| Packed transaction for `check_transaction_authorization` | no transaction extensions | the action fails |
+| Packed transaction for `check_transaction_authorization` | no transaction extensions and no context-free actions | the action fails |
 | A buffer whose size the function fixes (digests, points, keys, signatures, `mod_exp`'s result) | exactly that size, which for `mod_exp`'s result is the modulus size | the action fails |
 
 ### Stricter action dispatch
@@ -794,6 +803,9 @@ sysio::print_fmt( "{:>12} {:#x} {:.3f}\n", "aligned", 255u, 3.14159 );
 - `sysio::print( a, b, c )` still concatenates its arguments, in one `print_fmt` call when they are all
   `print_fmt` arguments. A type with a `print()` member still prints through it,
   and in a `print` with several arguments so does one with a `print(const T&)` function in its namespace.
+- `print`, `printl` and `printhex` of one long text or bytes value print all of it. One `print_fmt` call prints at
+  most 4 KiB and ends cut output with an error marker; `{:c}` takes an integer from 0 to 255. The limits are in
+  `<sysio/print.h>`.
 - `print_f` is gone: rewrite `print_f( "x = %\n", x )` as `print_fmt( "x = {}\n", x )`.
 
 ---

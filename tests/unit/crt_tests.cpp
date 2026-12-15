@@ -55,6 +55,22 @@ SYSIO_TEST_BEGIN(output_stream_get_and_push)
    std_err.clear();
 SYSIO_TEST_END
 
+SYSIO_TEST_BEGIN(grow_memory_adds_pages_up_to_the_heap)
+   using sysio::cdt::native_heap_size;
+   using sysio::cdt::wasm_page_size;
+   const size_t pages = _current_memory();
+   CHECK_EQUAL(_grow_memory(2), pages);
+   CHECK_EQUAL(_current_memory(), pages + 2);
+   CHECK_EQUAL(_grow_memory(0), pages + 2);
+
+   const size_t room = native_heap_size / wasm_page_size - _current_memory();
+   CHECK_ASSERT("__builtin_wasm_grow_memory", [](size_t size) { _grow_memory(size); }, room + 1);
+   CHECK_EQUAL(_current_memory(), pages + 2);
+   CHECK_EQUAL(_grow_memory(room), pages + 2);
+   CHECK_EQUAL(_current_memory(), native_heap_size / wasm_page_size);
+   CHECK_ASSERT("__builtin_wasm_grow_memory", [](size_t size) { _grow_memory(size); }, size_t{1});
+SYSIO_TEST_END
+
 int main(int argc, char* argv[]) {
    bool verbose = false;
    if( argc >= 2 && std::strcmp( argv[1], "-v" ) == 0 ) {
@@ -65,5 +81,6 @@ int main(int argc, char* argv[]) {
    SYSIO_TEST(output_stream_push)
    SYSIO_TEST(output_stream_push_overflow)
    SYSIO_TEST(output_stream_get_and_push)
+   SYSIO_TEST(grow_memory_adds_pages_up_to_the_heap)
    return has_failed();
 }

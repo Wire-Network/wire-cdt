@@ -9,6 +9,12 @@ extern "C" __attribute__((returns_twice)) int setjmp( jmp_buf );
 #include <string_view>
 
 namespace sysio { namespace cdt {
+   /// The size of the heap the native tester maps for a test's linear memory: the most memory can grow to.
+   inline constexpr size_t native_heap_size = 100 * 1024 * 1024;
+
+   /// The size of a WebAssembly page.
+   inline constexpr size_t wasm_page_size = 64 * 1024;
+
    enum output_stream_kind {
       std_out,
       std_err,
@@ -52,4 +58,11 @@ extern "C" {
    void __reset_env();
    void _prints_l(const char* cstr, uint32_t len, uint8_t which);
    void _prints(const char* cstr, uint8_t which);
+
+   /// The native `memory.size`: the pages of linear memory.
+   size_t _current_memory();
+
+   /// The native `memory.grow`: adds `size` pages and returns the page count before them. Aborts past
+   /// `sysio::cdt::native_heap_size`.
+   size_t _grow_memory(size_t size);
 }
