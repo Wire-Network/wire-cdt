@@ -82,6 +82,12 @@ inline std::string first_duplicate_member(const std::string& text) {
 }
 
 namespace {
+   /// ABI keys for the struct section and each entry's identity.
+   namespace struct_keys {
+      constexpr auto section = "structs";
+      constexpr auto name = "name";
+   }
+
    /// The one ABI member whose value may itself be a JSON document: a FileDescriptorSet
    /// written either as an object, or as a string containing that object's JSON.
    constexpr auto protobuf_types_key = "protobuf_types";
@@ -246,9 +252,10 @@ class abidiff {
          }
       }
       
-      void print_struct(const ojson& abi, int index, char direction) {
+      /// Print the original struct definition with its side of the diff.
+      void print_struct(const ojson& entry, char direction) {
          std::cout << direction << " struct\n";
-         std::cout << pretty_print(section_or_empty(abi, "structs").at(index)) << "\n";
+         std::cout << pretty_print(entry) << "\n";
       }
       
       // An absent key read through the CONST operator[] throws, and a whole SECTION may be
@@ -318,17 +325,22 @@ class abidiff {
          return true;
       }
 
+      /// Report missing or changed structs in abi1 order, matching by name.
       void find_structs(const ojson& abi1, const ojson& abi2, char direction) {
-         for ( int i=0; i < section_or_empty(abi1, "structs").size(); i++ ) {
+         const auto& left = section_or_empty(abi1, struct_keys::section);
+         const auto& right = section_or_empty(abi2, struct_keys::section);
+         for (size_t i = 0; i < left.size(); ++i) {
+            const auto& entry = left.at(i);
             bool found = false;
-            for ( int j=0; j < section_or_empty(abi2, "structs").size(); j++ ) {
-               if (section_or_empty(abi1, "structs").at(i)["name"] != section_or_empty(abi2, "structs").at(j)["name"])
+            for (size_t j = 0; j < right.size(); ++j) {
+               const auto& candidate = right.at(j);
+               if (entry[struct_keys::name] != candidate[struct_keys::name])
                   continue;
-               found = structs_match(section_or_empty(abi1, "structs").at(i), section_or_empty(abi2, "structs").at(j));
+               found = structs_match(entry, candidate);
                break;      // the name matched; that entry alone decides
             }
             if (!found)
-               print_struct(abi1, i, direction);
+               print_struct(entry, direction);
          }
       }
 
