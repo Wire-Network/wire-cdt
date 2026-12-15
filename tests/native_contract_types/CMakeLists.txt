@@ -11,7 +11,7 @@ find_package(cdt REQUIRED)
 # native-module macro so its definitions, forced includes, and SDK staging are tested.
 add_native_contract(
    TARGET integer_type_aliases_native
-   SOURCES ../toolchain/compile-pass/integer_type_aliases.cpp
+   SOURCES ../toolchain/compile-pass/integer_type_aliases.cpp apply.cpp
 )
 
 # A forced header must not introduce pedantic errors in consumers. Limit these

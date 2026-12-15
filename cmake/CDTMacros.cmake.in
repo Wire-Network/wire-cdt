@@ -134,6 +134,33 @@ function(_cdt_track_ricardian_files TARGET PREFIX)
   set_property(SOURCE ${contract_sources} APPEND PROPERTY OBJECT_DEPENDS "${manifest}" ${contracts})
 endfunction()
 
+# Ninja needs an explicit edge for file consumers even on a clean build.
+# Delay registration until projects have had a chance to provide their own
+# ABI anywhere in the tree. GENERATED is directory-scoped on older CMake.
+# @param TARGET The contract target
+function(_cdt_add_abi_target TARGET)
+  if(TARGET "${TARGET}.abi" OR TARGET "${TARGET}.contract-abi")
+    return()
+  endif()
+  get_target_property(binary_dir ${TARGET} BINARY_DIR)
+  set(abi "${binary_dir}/${TARGET}.abi")
+  set(directories "${CMAKE_SOURCE_DIR}")
+  while(directories)
+    list(POP_FRONT directories directory)
+    get_source_file_property(generated "${abi}" DIRECTORY "${directory}" GENERATED)
+    if(generated)
+      return()
+    endif()
+    get_property(children DIRECTORY "${directory}" PROPERTY SUBDIRECTORIES)
+    list(APPEND directories ${children})
+  endwhile()
+
+  # This command-less rule forwards the file dependency to the one linker
+  # invocation. Ninja clean leaves project-supplied ABI files alone.
+  add_custom_command(OUTPUT "${abi}" DEPENDS ${TARGET})
+  add_custom_target(${TARGET}.contract-abi DEPENDS "${abi}")
+endfunction()
+
 # Adds a smart contract target
 # @param CONTRACT_NAME The name of the contract
 # @param TARGET The target name
@@ -154,6 +181,34 @@ macro(add_contract CONTRACT_NAME TARGET)
     unset(_CDT_CONTRACT_LANG)
 
     get_target_property(BINOUTPUT ${TARGET} BINARY_DIR)
+
+    # cdt-ld emits the merged ABI at link time. Raw apply() contracts can
+    # legitimately have no ABI. Track the file when it exists: a dangling
+    # reference rebuilds the stamp and schedules exactly one relink. Depend on
+    # the stamp's pre-link timestamp, since the ABI is written during the link.
+    # POST_BUILD steps must leave the ABI where cdt-ld writes it. Copy it if
+    # needed elsewhere. Moving or renaming it triggers a relink on every build.
+    set(_cdt_abi_ref "${BINOUTPUT}/CMakeFiles/${TARGET}.abi-ref")
+    set(_cdt_abi_stamp "${BINOUTPUT}/CMakeFiles/${TARGET}.abi-stamp")
+    add_custom_command(OUTPUT "${_cdt_abi_stamp}" "${_cdt_abi_ref}"
+      COMMAND ${CMAKE_COMMAND} -E remove -f "${_cdt_abi_ref}"
+      COMMAND ${CMAKE_COMMAND} -E touch "${_cdt_abi_ref}" "${_cdt_abi_stamp}"
+      VERBATIM)
+    target_sources(${TARGET} PRIVATE "${_cdt_abi_stamp}")
+    set_property(TARGET ${TARGET} APPEND PROPERTY LINK_DEPENDS "${_cdt_abi_stamp}")
+    add_custom_command(TARGET ${TARGET} POST_BUILD
+      COMMAND sh -c [[if test -f "$1"; then ln -sf "$1" "$2"; fi]]
+        sh "${BINOUTPUT}/${TARGET}.abi" "${_cdt_abi_ref}"
+      VERBATIM)
+    unset(_cdt_abi_ref)
+    unset(_cdt_abi_stamp)
+
+    if(CMAKE_GENERATOR MATCHES "Ninja" AND CMAKE_VERSION VERSION_GREATER_EQUAL 3.19)
+      # Capture the target name now and check ownership at the end of the top directory.
+      cmake_language(EVAL CODE
+        "cmake_language(DEFER DIRECTORY \"\${CMAKE_SOURCE_DIR}\" CALL _cdt_add_abi_target [[${TARGET}]])")
+    endif()
+
     target_compile_options(${TARGET} PUBLIC -abigen)
     target_compile_options(${TARGET} PUBLIC -abigen_output=${BINOUTPUT}/${TARGET}.abi)
     target_compile_options(${TARGET} PUBLIC -contract ${CONTRACT_NAME})
@@ -209,12 +264,20 @@ endmacro()
 #                    "sysiosystem::trx_priority:addtrxp,deltrxp"
 #   )
 #
+# An ABI does not list [[sysio::on_notify("CONTRACT::ACTION")]] handlers. Name
+# each one, or the native module ignores its notification:
+#   add_native_contract(
+#     ...
+#     CONTRACT_CLASS  "sysio::epoch"
+#     NOTIFY_DISPATCH "sysio.msgch::queueout:onqueueout"
+#   )
+#
 # The resulting module exports an `apply(uint64_t, uint64_t, uint64_t)`
 # function. Intrinsic symbols (kv_set, kv_get, etc.) are left undefined and
 # resolved at dlopen time against symbols exported by the host executable.
 function(add_native_contract)
   cmake_parse_arguments(ARG "" "TARGET;CONTRACT_CLASS;ABI_FILE"
-    "SOURCES;INCLUDE_DIRS;HEADERS;EXTRA_DISPATCH" ${ARGN})
+    "SOURCES;INCLUDE_DIRS;HEADERS;EXTRA_DISPATCH;NOTIFY_DISPATCH" ${ARGN})
 
   if(NOT ARG_TARGET)
     message(FATAL_ERROR "add_native_contract: TARGET is required")
@@ -238,6 +301,9 @@ function(add_native_contract)
     endforeach()
     foreach(_extra ${ARG_EXTRA_DISPATCH})
       list(APPEND _gen_args --extra-dispatch "${_extra}")
+    endforeach()
+    foreach(_notify ${ARG_NOTIFY_DISPATCH})
+      list(APPEND _gen_args --notify-dispatch "${_notify}")
     endforeach()
 
     add_custom_command(
@@ -314,12 +380,20 @@ function(add_native_contract)
   )
 
   # Allow undefined symbols; blockchain intrinsics are resolved at dlopen time.
+  # Like wasm-ld, export only apply() and drop the functions it does not reach. A
+  # debug build keeps the inline actions of other contracts that this one sends, and
+  # dlopen would fail on the functions those call in the other contract's sources.
+  target_compile_options(${ARG_TARGET} PRIVATE -ffunction-sections)
   if(APPLE)
-    target_link_options(${ARG_TARGET} PRIVATE -undefined dynamic_lookup)
+    target_link_options(${ARG_TARGET} PRIVATE -undefined dynamic_lookup
+      -Wl,-exported_symbol,_apply -Wl,-dead_strip)
   else()
+    set(_exports "${CMAKE_CURRENT_BINARY_DIR}/${ARG_TARGET}.exports")
+    file(CONFIGURE OUTPUT "${_exports}" CONTENT "{ global: apply; local: *; };\n")
     # Link against shared libgcc_s and libstdc++ to ensure C++ exceptions can
     # propagate across the .so boundary on Linux.
-    target_link_options(${ARG_TARGET} PRIVATE -Wl,--allow-shlib-undefined)
+    target_link_options(${ARG_TARGET} PRIVATE -Wl,--allow-shlib-undefined
+      "-Wl,--version-script=${_exports}" -Wl,--gc-sections)
     target_link_libraries(${ARG_TARGET} PRIVATE gcc_s stdc++)
   endif()
 endfunction()
