@@ -17,8 +17,9 @@ namespace {
       using std::runtime_error::runtime_error;
    };
 
-   std::string printed_args; ///< the packed arguments of the last print_fmt call
-   int         failures = 0;
+   std::string printed_args;         ///< the packed arguments of the last print_fmt call
+   int         unwound_objects = 0;  ///< objects the modules reported destroyed
+   int         failures        = 0;
 
    void expect( bool passed, const std::string& what ) {
       std::cout << ( passed ? "passed: " : "FAILED: " ) << what << std::endl;
@@ -28,17 +29,23 @@ namespace {
 
 extern "C" void sysio_assert_message( const char* msg, uint32_t size ) { throw action_failed( std::string( msg, size ) ); }
 extern "C" void print_fmt( const char*, uint32_t, const char* args, uint32_t size ) { printed_args.assign( args, size ); }
+extern "C" void object_unwound() { ++unwound_objects; }
 
 using apply_function = void ( * )( uint64_t, uint64_t, uint64_t );
 
-/// Loads a module, or ends the program.
-void* load( const char* path ) {
+/// Loads a module and returns its apply, or ends the program.
+apply_function load_apply( const char* path ) {
    void* module = dlopen( path, RTLD_LAZY | RTLD_LOCAL );
    if ( module == nullptr ) {
       std::cerr << "cannot load the module: " << dlerror() << std::endl;
       std::exit( 1 );
    }
-   return module;
+   const auto apply = reinterpret_cast<apply_function>( dlsym( module, "apply" ) );
+   if ( apply == nullptr ) {
+      std::cerr << "the module has no apply: " << dlerror() << std::endl;
+      std::exit( 1 );
+   }
+   return apply;
 }
 
 int main( int argc, char** argv ) {
@@ -46,13 +53,11 @@ int main( int argc, char** argv ) {
       std::cerr << "usage: run_module MODULE [OWN_FMT_MODULE...]" << std::endl;
       return 1;
    }
-   void*      module  = load( argv[1] );
-   const auto apply   = reinterpret_cast<apply_function>( dlsym( module, "apply" ) );
-   const auto unwound = static_cast<int*>( dlsym( module, "unwound" ) );
-   const auto run     = [&]( module_action action ) { apply( 0, 0, static_cast<uint64_t>( action ) ); };
+   const apply_function apply = load_apply( argv[1] );
+   const auto run = [&]( module_action action ) { apply( 0, 0, static_cast<uint64_t>( action ) ); };
 
    const auto expect_abort = [&]( module_action action, int objects, const std::string& what ) {
-      *unwound = 0;
+      unwound_objects = 0;
       std::string error = "no failure";
       try {
          run( action );
@@ -60,7 +65,7 @@ int main( int argc, char** argv ) {
          error = e.what();
       }
       expect( error == "abort() called", what + " fails the action: " + error );
-      expect( *unwound == objects, what + " unwinds the action's objects" );
+      expect( unwound_objects == objects, what + " unwinds the action's objects" );
       printed_args.clear();
       run( module_action::print_text );
       expect( printed_args.find( "still running" ) != std::string::npos, "an action after " + what + " runs" );
@@ -82,7 +87,7 @@ int main( int argc, char** argv ) {
    expect( printed_args == as_double || printed_args == as_binary128, "a long double packs in a form the chain decodes" );
 
    for ( int i = 2; i < argc; ++i ) {
-      const auto own_fmt_apply = reinterpret_cast<apply_function>( dlsym( load( argv[i] ), "apply" ) );
+      const apply_function own_fmt_apply = load_apply( argv[i] );
       printed_args.clear();
       own_fmt_apply( 0, 0, 42 );
       expect( printed_args.find( "own fmt [  42]" ) != std::string::npos, std::string( argv[i] ) + " formats" );

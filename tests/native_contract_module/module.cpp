@@ -9,13 +9,14 @@
 #include <string>
 #include <string_view>
 
-/// How many live objects an aborting action unwound through.
-extern "C" __attribute__((visibility("default"))) int unwound = 0;
+/// Reports one object destroyed while an action unwound. The program that loads the module provides it, as the node
+/// provides host functions: since CDT's native modules export only apply, the program cannot read a module variable.
+extern "C" void object_unwound();
 
 namespace {
-   /// Counts its destruction.
+   /// Reports its destruction.
    struct live_object {
-      ~live_object() { ++unwound; }
+      ~live_object() { object_unwound(); }
    };
 
    [[noreturn]] void abort_in_callee() {
