@@ -1,109 +1,113 @@
-memcpy
-memmove
-memcmp
-memset
+# The chain's host functions: the functions of import module "env" a contract may import, one per line, as
+#    <name> [(param <type>...)] [(result <type>)]
+# in wasm value types. cdt-ld fails a link whose module imports anything else, or one of these with another type, and
+# passes the names to wasm-ld as its --allow-undefined-file list.
 abort
-action_data_size
-alt_bn128_add
-alt_bn128_mul
-alt_bn128_pair
-assert_recover_key
-assert_ripemd160
-assert_sha1
-assert_sha256
-assert_sha512
-blake2_f
-blake2b_256
-bls_fp_exp
-bls_fp_mod
-bls_fp_mul
-bls_g1_add
-bls_g1_map
-bls_g1_weighted_sum
-bls_g2_add
-bls_g2_map
-bls_g2_weighted_sum
-bls_pairing
-check_permission_authorization
-check_transaction_authorization
-current_receiver
-current_time
-expiration
-get_action
-get_active_producers
-get_block_num
-get_blockchain_parameters_packed
-get_code_hash
-get_parameters_packed
-get_permission_lower_bound
-get_ram_usage
-get_resource_limits
-get_sender
-get_wasm_parameters_packed
-has_auth
-is_account
-is_feature_activated
-k1_recover
-is_privileged
-kv_erase
-kv_get
-kv_idx_create
-kv_idx_destroy
-kv_idx_erase
-kv_idx_find
-kv_idx_lower_bound
-kv_idx_next
-kv_idx_prev
-kv_idx_read
-kv_idx_store
-kv_idx_update
-kv_it_create
-kv_it_destroy
-kv_it_lower_bound
-kv_it_next
-kv_it_prev
-kv_it_read
-kv_set
-mod_exp
-preactivate_feature
-printdf
-printhex
-printi
-printi128
-printn
-printqf
-prints
-prints_l
-printsf
-printui
-printui128
-publication_time
-read_action_data
-read_transaction
-recover_key
-require_auth
-require_auth2
-require_recipient
-ripemd160
-send_inline
-set_action_return_value
-set_blockchain_parameters_packed
-set_finalizers
-set_parameters_packed
-set_privileged
-set_proposed_producers
-set_proposed_producers_ex
-set_resource_limits
-set_wasm_parameters_packed
-sha1
-sha256
-sha3
-sha512
-sysio_assert
-sysio_assert_code
-sysio_assert_message
-sysio_exit
-tapos_block_num
-tapos_block_prefix
-transaction_size
-ed25519_verify
+action_data_size (result i32)
+alt_bn128_add (param i32 i32 i32 i32 i32 i32) (result i32)
+alt_bn128_mul (param i32 i32 i32 i32 i32 i32) (result i32)
+alt_bn128_pair (param i32 i32) (result i32)
+assert_recover_key (param i32 i32 i32 i32 i32)
+assert_ripemd160 (param i32 i32 i32)
+assert_sha1 (param i32 i32 i32)
+assert_sha256 (param i32 i32 i32)
+assert_sha512 (param i32 i32 i32)
+blake2_f (param i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32) (result i32)
+blake2b_256 (param i32 i32 i32 i32) (result i32)
+bls_fp_exp (param i32 i32 i32 i32 i32 i32) (result i32)
+bls_fp_mod (param i32 i32 i32 i32) (result i32)
+bls_fp_mul (param i32 i32 i32 i32 i32 i32) (result i32)
+bls_g1_add (param i32 i32 i32 i32 i32 i32) (result i32)
+bls_g1_map (param i32 i32 i32 i32) (result i32)
+bls_g1_weighted_sum (param i32 i32 i32 i32 i32 i32 i32) (result i32)
+bls_g2_add (param i32 i32 i32 i32 i32 i32) (result i32)
+bls_g2_map (param i32 i32 i32 i32) (result i32)
+bls_g2_weighted_sum (param i32 i32 i32 i32 i32 i32 i32) (result i32)
+bls_pairing (param i32 i32 i32 i32 i32 i32 i32) (result i32)
+check_permission_authorization (param i64 i64 i32 i32 i32 i32) (result i32)
+check_transaction_authorization (param i32 i32 i32 i32 i32 i32) (result i32)
+current_receiver (result i64)
+current_time (result i64)
+ed25519_verify (param i32 i32 i32 i32 i32 i32) (result i32)
+expiration (result i32)
+get_action (param i32 i32 i32 i32) (result i32)
+get_active_producers (param i32 i32) (result i32)
+get_block_num (result i32)
+get_blockchain_parameters_packed (param i32 i32) (result i32)
+get_code_hash (param i64 i32 i32 i32) (result i32)
+get_parameters_packed (param i32 i32 i32 i32) (result i32)
+get_permission_lower_bound (param i64 i64 i32 i32) (result i32)
+get_ram_usage (param i64) (result i64)
+get_resource_limits (param i64 i32 i32 i32)
+get_sender (result i64)
+get_wasm_parameters_packed (param i32 i32 i32) (result i32)
+has_auth (param i64) (result i32)
+is_account (param i64) (result i32)
+is_feature_activated (param i32) (result i32)
+is_privileged (param i64) (result i32)
+k1_recover (param i32 i32 i32 i32 i32 i32) (result i32)
+kv_erase (param i32 i32 i32) (result i32)
+kv_get (param i32 i64 i32 i32 i32 i32 i32) (result i32)
+kv_idx_create (param i32 i64 i32 i32 i32 i32) (result i32)
+kv_idx_destroy (param i32)
+kv_idx_erase (param i32 i32 i32 i32 i32) (result i32)
+kv_idx_find (param i32 i64 i32 i32 i32 i32) (result i32)
+kv_idx_lower_bound (param i32 i32 i32 i32 i32 i32 i32 i32 i32) (result i32)
+kv_idx_next (param i32 i32 i32 i32 i32 i32 i32) (result i32)
+kv_idx_prev (param i32 i32 i32 i32 i32 i32 i32) (result i32)
+kv_idx_read (param i32 i32 i32 i32 i32 i32 i32) (result i32)
+kv_idx_store (param i32 i64 i32 i32 i32 i32) (result i32)
+kv_idx_update (param i32 i64 i32 i32 i32 i32 i32 i32) (result i32)
+kv_it_create (param i32 i64 i32 i32 i32 i32) (result i32)
+kv_it_destroy (param i32)
+kv_it_lower_bound (param i32 i32 i32 i32 i32 i32 i32 i32 i32) (result i32)
+kv_it_next (param i32 i32 i32 i32 i32 i32 i32) (result i32)
+kv_it_prev (param i32 i32 i32 i32 i32 i32 i32) (result i32)
+kv_it_read (param i32 i32 i32 i32 i32 i32 i32 i32) (result i32)
+kv_set (param i32 i64 i32 i32 i32 i32 i32) (result i32)
+memcmp (param i32 i32 i32) (result i32)
+memcpy (param i32 i32 i32) (result i32)
+memmove (param i32 i32 i32) (result i32)
+memset (param i32 i32 i32) (result i32)
+mod_exp (param i32 i32 i32 i32 i32 i32 i32 i32) (result i32)
+preactivate_feature (param i32)
+printdf (param f64)
+printhex (param i32 i32)
+printi (param i64)
+printi128 (param i32)
+printn (param i64)
+printqf (param i32)
+prints (param i32)
+prints_l (param i32 i32)
+printsf (param f32)
+printui (param i64)
+printui128 (param i32)
+publication_time (result i64)
+read_action_data (param i32 i32) (result i32)
+read_transaction (param i32 i32) (result i32)
+recover_key (param i32 i32 i32 i32 i32) (result i32)
+require_auth (param i64)
+require_auth2 (param i64 i64)
+require_recipient (param i64)
+ripemd160 (param i32 i32 i32)
+send_inline (param i32 i32)
+set_action_return_value (param i32 i32)
+set_blockchain_parameters_packed (param i32 i32)
+set_finalizers (param i64 i32 i32)
+set_parameters_packed (param i32 i32)
+set_privileged (param i64 i32)
+set_proposed_producers (param i32 i32) (result i64)
+set_proposed_producers_ex (param i64 i32 i32) (result i64)
+set_resource_limits (param i64 i64 i64 i64)
+set_wasm_parameters_packed (param i32 i32)
+sha1 (param i32 i32 i32)
+sha256 (param i32 i32 i32)
+sha3 (param i32 i32 i32 i32 i32)
+sha512 (param i32 i32 i32)
+sysio_assert (param i32 i32)
+sysio_assert_code (param i32 i64)
+sysio_assert_message (param i32 i32 i32)
+sysio_exit (param i32)
+tapos_block_num (result i32)
+tapos_block_prefix (result i32)
+transaction_size (result i32)

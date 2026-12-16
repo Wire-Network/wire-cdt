@@ -1,0 +1,25 @@
+{
+   "tests": [
+      {
+         "name": "query server",
+         "compile_flags": ["--fquery-server", "-DQUERY_SERVER"],
+         "expected": {
+            "exit-code": 0
+         }
+      },
+      {
+         "name": "query client",
+         "compile_flags": ["--fquery-client"],
+         "expected": {
+            "exit-code": 0
+         }
+      },
+      {
+         "name": "query",
+         "compile_flags": ["--fquery"],
+         "expected": {
+            "exit-code": 0
+         }
+      }
+   ]
+}

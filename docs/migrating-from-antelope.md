@@ -655,6 +655,11 @@ Antelope; what changed is only *who* the payment lands on by default.
 
 ## Step 4 — host functions added and removed
 
+`cdt.imports`, at the toolchain root, lists every host function with its wasm type, and cdt-ld checks each linked
+contract against it. A call to a function the chain does not have, or a declaration whose type differs from the
+chain's, fails the link with an error naming the import — for example
+`cdt-ld: error: <contract>.wasm imports env.kv_erase as (func (param i32 i32 i32) (result i64)), but the chain host function is (func (param i32 i32 i32) (result i32))`.
+
 ### Added on Wire
 
 | Function(s) | Purpose |

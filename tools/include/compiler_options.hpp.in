@@ -517,17 +517,6 @@ static void GetCompDefaults(std::vector<std::string>& copts) {
 }
 
 #ifdef ONLY_LD
-/// File name of the chain host function list the toolchain installs at its root, beside bin/.
-inline constexpr std::string_view host_functions_file_name = "cdt.imports";
-
-/// The host functions a contract may import, one name per line: the -imports file when given, else the toolchain's
-/// cdt.imports. wasm-ld takes it as --allow-undefined-file, and cdt-ld checks the linked module's imports against it.
-static std::string GetImportsFile() {
-   if (!imports_opt.empty())
-      return imports_opt;
-   return sysio::cdt::whereami::where() + "/../" + std::string(host_functions_file_name);
-}
-
 static void GetLdDefaults(std::vector<std::string>& ldopts) {
    if (!fnative_opt) {
       if (!allow_names_opt) {
@@ -931,6 +920,7 @@ static Options CreateOptions(bool add_defaults=true) {
    for ( auto library : l_opt ) {
       ldopts.emplace_back("-l"+library);
    }
+   // cdt-ld adds the linker's -o, and for a wasm link its --allow-undefined-file list, itself.
    if (o_opt.empty()) {
 #ifndef ONLY_LD
       if (inputs.size() == 1) {
@@ -948,30 +938,26 @@ static Options CreateOptions(bool add_defaults=true) {
          llvm::sys::path::replace_extension(fn, "");
          llvm::sys::path::replace_extension(fn, fnative_opt ? "" : ".wasm");
          output_fn = fn.str();
-         ldopts.emplace_back("-o"+output_fn);
       } else {
          output_fn = "a.out";
-         ldopts.emplace_back("-o"+output_fn);
       }
 #endif
       has_o_opt = false;
    }
    else {
+#ifndef ONLY_LD
       ldopts.emplace_back("-o");
       ldopts.emplace_back(o_opt);
+#endif
       output_fn = o_opt;
       has_o_opt = true;
    }
 
-   if (!fnative_opt) {
 #ifndef ONLY_LD
-      if (!imports_opt.empty()) {
-         ldopts.emplace_back("-imports="+imports_opt);
-      }
-#else
-      ldopts.emplace_back("--allow-undefined-file=" + GetImportsFile());
-#endif
+   if (!fnative_opt && !imports_opt.empty()) {
+      ldopts.emplace_back("-imports="+imports_opt);
    }
+#endif
 
 #ifndef ONLY_LD
 #ifdef CPP_COMP

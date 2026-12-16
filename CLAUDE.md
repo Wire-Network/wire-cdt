@@ -270,7 +270,7 @@ $BUILD_DIR/tests/integration/integration_tests --run_test=<suite> --report_level
 - **`tests/`** — `unit/`, `toolchain/`, `integration/`
 - **`examples/`** — reference contracts (`hello`, `multi_index_example`, `kv_table_example`, `kv_global_example`, `singleton_example`, `send_inline`, `hash_id_example`)
 - **`docs/`** — feature documentation (see index below)
-- **`imports/cdt.imports.in`** — the allowed WASM import list
+- **`imports/cdt.imports.in`** — the chain host functions with their wasm types: the imports cdt-ld allows
 
 ### Clang plugins
 
