@@ -252,10 +252,13 @@ cmake -B $BUILD_DIR -S . -G Ninja ... -Dsysio_DIR="$sysio_DIR" -DENABLE_INTEGRAT
 cmake --build $BUILD_DIR
 
 ctest --test-dir $BUILD_DIR/tests/integration --output-on-failure
-$BUILD_DIR/tests/integration/integration_tests --run_test=<suite> --report_level=detailed
+ctest --test-dir $BUILD_DIR/tests/integration -L '^sys-vm-oc$'    # one runtime
+$BUILD_DIR/tests/integration/integration_tests --run_test=<suite> --report_level=detailed -- --sys-vm
 ```
 
-`tests/integration/CMakeLists.txt` derives one ctest entry per `BOOST_AUTO_TEST_SUITE` name, trimming a trailing `_test`/`_tests` and appending `_integration_test`. As in wire-sysio, `--run_test=` takes the **suite name declared in the source**, not the filename — find it with `grep "BOOST_AUTO_TEST_SUITE(" <file.cpp>`.
+`tests/integration/CMakeLists.txt` derives one ctest entry per `BOOST_AUTO_TEST_SUITE` name and WASM runtime: the suite name with a trailing `_test`/`_tests` trimmed, then `_integration_test_<runtime>` (e.g. `codegen_integration_test_sys-vm-oc`), labeled with the runtime. The runtimes are the ones the wire-sysio build enables (`SYSIO_WASM_RUNTIMES`, without `native-module`): `sys-vm`, `sys-vm-jit` and, on x86_64 Linux, `sys-vm-oc`. The top-level `integration_tests` entry runs all of them. As in wire-sysio, `--run_test=` takes the **suite name declared in the source**, not the filename — find it with `grep "BOOST_AUTO_TEST_SUITE(" <file.cpp>`.
+
+CI runs them nightly (`.github/workflows/nightly-integration-tests.yaml`) on wire-cdt `master` and wire-sysio `master`: it builds wire-sysio's `sysio_testing` libraries with `.github/scripts/build-sysio-tester.sh`, builds CDT against them, and runs `.github/scripts/run-integration-tests.sh`, which fails when `sys-vm`, `sys-vm-jit` or `sys-vm-oc` has no tests. A scheduled run skips when the same pair of commits already passed; a manual dispatch always runs. Pull requests do not run it.
 
 **Pre-PR sweep:** build and run all three suites (with `-DENABLE_INTEGRATION_TESTS=ON` when the change can affect generated code, the ABI, or the runtime libraries).
 
