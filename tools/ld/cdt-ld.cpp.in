@@ -401,11 +401,26 @@ llvm::Expected<link_output> create_link_output(const std::string& output) {
    return link_output{std::move(*file), copy_into_output};
 }
 
+/// Writes the bytes of the file at `from` into `output`, which exists and is not a regular file. llvm::sys::fs::copy_file
+/// would not do: on macOS it clones or copies the file with copyfile(), which refuses a device such as /dev/null.
+std::error_code write_into_output(const std::string& from, const std::string& output) {
+   llvm::ErrorOr<std::unique_ptr<llvm::MemoryBuffer>> module = llvm::MemoryBuffer::getFile(from, /*IsText=*/false);
+   if (!module)
+      return module.getError();
+   std::error_code      error;
+   llvm::raw_fd_ostream out(output, error, llvm::sys::fs::OF_None);
+   if (error)
+      return error;
+   out << (*module)->getBuffer();
+   out.close();
+   return out.error();
+}
+
 /// Installs the module of `linked` at `output` and removes `linked`'s file.
 llvm::Error install_link_output(link_output& linked, const std::string& output) {
    if (!linked.copy_into_output)
       return linked.file.keep(output);
-   const std::error_code error = llvm::sys::fs::copy_file(linked.file.TmpName, output);
+   const std::error_code error = write_into_output(linked.file.TmpName, output);
    llvm::consumeError(linked.file.discard());
    if (error)
       return llvm::createStringError(error, "cannot write " + output + ": " + error.message());
