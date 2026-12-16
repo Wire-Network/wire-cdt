@@ -5,20 +5,428 @@
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <optional>
 #include <set>
 #include <sstream>
+#include <string_view>
 #include <vector>
 
+#include "llvm/ADT/StringExtras.h"
+#include "llvm/BinaryFormat/Wasm.h"
 // Declares llvm::cl::extrahelp.
 #include "llvm/Support/CommandLine.h"
+#include "llvm/Support/DataExtractor.h"
 #include "llvm/Support/FileSystem.h"
+#include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/Path.h"
+#include "llvm/Support/raw_ostream.h"
 using namespace clang::tooling;
 using namespace llvm;
 #define ONLY_LD
 #include <compiler_options.hpp>
 
 namespace {
+/// The import module the chain registers every host function under.
+constexpr std::string_view host_module = "env";
+
+/// File name of the chain host function list the toolchain installs at its root, beside bin/.
+constexpr std::string_view host_functions_file_name = "cdt.imports";
+
+/// Marks a comment line in the host function list.
+constexpr std::string_view host_functions_comment = "#";
+
+/// The wasm text format spellings of a function type.
+namespace wat {
+   constexpr std::string_view func   = "func";
+   constexpr std::string_view param  = "param";
+   constexpr std::string_view result = "result";
+   constexpr std::string_view open   = "(";
+   constexpr std::string_view close  = ")";
+} // namespace wat
+
+/// Characters that end a word of a host function list entry.
+constexpr std::string_view host_function_word_end = " \t\n\v\f\r()";
+
+/// Name models of the files cdt-ld creates for a wasm link: the module beside the output (a suffix), the module in the
+/// temporary directory, and the host function names given to wasm-ld.
+constexpr std::string_view module_beside_output_suffix = ".tmp%%%%%%%";
+constexpr std::string_view module_temp_model           = "cdt-ld-%%%%%%%.wasm";
+constexpr std::string_view host_names_temp_model       = "cdt-ld-imports-%%%%%%%";
+
+/// A wasm value type's binary encoding and its wasm text spelling.
+struct value_type_spelling {
+   uint8_t          code;
+   std::string_view name;
+};
+
+/// Every wasm value type.
+constexpr value_type_spelling value_type_spellings[] = {
+   {llvm::wasm::WASM_TYPE_I32, "i32"},
+   {llvm::wasm::WASM_TYPE_I64, "i64"},
+   {llvm::wasm::WASM_TYPE_F32, "f32"},
+   {llvm::wasm::WASM_TYPE_F64, "f64"},
+   {llvm::wasm::WASM_TYPE_V128, "v128"},
+   {llvm::wasm::WASM_TYPE_FUNCREF, "funcref"},
+   {llvm::wasm::WASM_TYPE_EXTERNREF, "externref"},
+};
+
+/// The binary encoding of the value type spelled `name`, if it names one.
+std::optional<uint8_t> value_type_code(std::string_view name) {
+   for (const value_type_spelling& spelling : value_type_spellings) {
+      if (name == spelling.name)
+         return spelling.code;
+   }
+   return std::nullopt;
+}
+
+/// The wasm text spelling of the value type encoded as `code`, or the code in hex if it encodes none.
+std::string value_type_name(uint8_t code) {
+   for (const value_type_spelling& spelling : value_type_spellings) {
+      if (code == spelling.code)
+         return std::string(spelling.name);
+   }
+   return "0x" + llvm::utohexstr(code, /*LowerCase=*/true);
+}
+
+/// A wasm function type: the binary encodings of its parameter and result value types.
+struct wasm_function_type {
+   std::vector<uint8_t> params;
+   std::vector<uint8_t> results;
+
+   bool operator==(const wasm_function_type&) const = default;
+};
+
+/// Spells `type` in the wasm text format, e.g. `(func (param i32 i64) (result i32))`.
+std::string to_string(const wasm_function_type& type) {
+   std::string text = std::string(wat::open) + std::string(wat::func);
+   const auto append_group = [&text](std::string_view keyword, const std::vector<uint8_t>& codes) {
+      if (codes.empty())
+         return;
+      text += " " + std::string(wat::open) + std::string(keyword);
+      for (uint8_t code : codes)
+         text += " " + value_type_name(code);
+      text += wat::close;
+   };
+   append_group(wat::param, type.params);
+   append_group(wat::result, type.results);
+   return text + std::string(wat::close);
+}
+
+/// The chain host functions a contract may import: their wasm function types, by name.
+using host_function_list = std::map<std::string, wasm_function_type, std::less<>>;
+
+/// Splits a host function list entry into words and parentheses.
+std::vector<std::string_view> split_host_function(llvm::StringRef entry) {
+   std::vector<std::string_view> tokens;
+   for (entry = entry.ltrim(); !entry.empty(); entry = entry.ltrim()) {
+      size_t size = 1;
+      if (!entry.starts_with(wat::open) && !entry.starts_with(wat::close))
+         size = std::min(entry.find_first_of(host_function_word_end), entry.size());
+      tokens.push_back(entry.take_front(size));
+      entry = entry.drop_front(size);
+   }
+   return tokens;
+}
+
+/// Parses a host function list entry, `<name> [(param <type>...)] [(result <type>...)]`.
+llvm::Expected<std::pair<std::string, wasm_function_type>> parse_host_function(llvm::StringRef entry) {
+   const std::vector<std::string_view> tokens = split_host_function(entry);
+   const auto error = [](const std::string& message) {
+      return llvm::createStringError(llvm::inconvertibleErrorCode(), message);
+   };
+   if (tokens.empty() || tokens.front() == wat::open || tokens.front() == wat::close)
+      return error("expected a function name");
+   wasm_function_type type;
+   size_t next = 1;
+   for (std::string_view keyword : {wat::param, wat::result}) {
+      if (next + 1 >= tokens.size() || tokens[next] != wat::open || tokens[next + 1] != keyword)
+         continue;
+      std::vector<uint8_t>& codes = keyword == wat::param ? type.params : type.results;
+      for (next += 2; next < tokens.size() && tokens[next] != wat::close; ++next) {
+         const std::optional<uint8_t> code = value_type_code(tokens[next]);
+         if (!code)
+            return error("unknown value type '" + std::string(tokens[next]) + "'");
+         codes.push_back(*code);
+      }
+      if (next == tokens.size())
+         return error("missing '" + std::string(wat::close) + "'");
+      ++next;
+   }
+   if (next != tokens.size())
+      return error("unexpected '" + std::string(tokens[next]) + "'");
+   return std::pair{std::string(tokens.front()), std::move(type)};
+}
+
+/// Reads the host function list at `path`: one entry per line, surrounding whitespace trimmed, blank lines and lines
+/// starting with '#' skipped.
+llvm::Expected<host_function_list> read_host_functions(const std::string& path) {
+   llvm::ErrorOr<std::unique_ptr<llvm::MemoryBuffer>> buffer = llvm::MemoryBuffer::getFile(path);
+   if (!buffer)
+      return llvm::createStringError(buffer.getError(), "cannot read " + path + ": " + buffer.getError().message());
+   llvm::SmallVector<llvm::StringRef, 0> lines;
+   (*buffer)->getBuffer().split(lines, '\n');
+   host_function_list functions;
+   for (size_t index = 0; index < lines.size(); ++index) {
+      const llvm::StringRef line = lines[index].trim();
+      if (line.empty() || line.starts_with(host_functions_comment))
+         continue;
+      const std::string location = path + ":" + std::to_string(index + 1) + ": ";
+      llvm::Expected<std::pair<std::string, wasm_function_type>> entry = parse_host_function(line);
+      if (!entry)
+         return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                        location + llvm::toString(entry.takeError()));
+      if (!functions.emplace(entry->first, std::move(entry->second)).second)
+         return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                        location + entry->first + " is listed twice");
+   }
+   return functions;
+}
+
+/// One entry of a wasm module's import section.
+struct wasm_import {
+   std::string module;
+   std::string field;
+   uint8_t     kind;           ///< llvm::wasm::WASM_EXTERNAL_*
+   uint64_t    type_index = 0; ///< for a function import, its function type: an index into the type section
+};
+
+/// The function types and the imports of a wasm module.
+struct wasm_module_imports {
+   std::vector<wasm_function_type> types;
+   std::vector<wasm_import>        imports;
+};
+
+/// Reads a length-prefixed wasm name at `cursor`.
+std::string read_wasm_name(llvm::DataExtractor& data, llvm::DataExtractor::Cursor& cursor) {
+   const uint64_t size = data.getULEB128(cursor);
+   return data.getBytes(cursor, size).str();
+}
+
+/// Reads a length-prefixed vector of value types at `cursor`.
+std::vector<uint8_t> read_value_types(llvm::DataExtractor& data, llvm::DataExtractor::Cursor& cursor) {
+   const uint64_t        count = data.getULEB128(cursor);
+   const llvm::StringRef bytes = data.getBytes(cursor, count);
+   return std::vector<uint8_t>(bytes.bytes_begin(), bytes.bytes_end());
+}
+
+/// Skips a wasm limits entry (a table or memory import's size bounds) at `cursor`.
+void skip_wasm_limits(llvm::DataExtractor& data, llvm::DataExtractor::Cursor& cursor) {
+   const uint64_t flags = data.getULEB128(cursor);
+   data.getULEB128(cursor); // minimum
+   if (flags & llvm::wasm::WASM_LIMITS_FLAG_HAS_MAX)
+      data.getULEB128(cursor); // maximum
+}
+
+/// Reads the type and import sections of the wasm module in `bytes`. Fails if the module header, the framing of the
+/// sections up to the import section, or the type or import section itself is malformed.
+llvm::Expected<wasm_module_imports> read_wasm_imports(llvm::StringRef bytes) {
+   namespace wasm = llvm::wasm;
+   const llvm::StringRef magic(wasm::WasmMagic, sizeof(wasm::WasmMagic));
+   llvm::DataExtractor data(bytes, /*IsLittleEndian=*/true, /*AddressSize=*/0);
+   llvm::DataExtractor::Cursor cursor(0);
+   wasm_module_imports module;
+   std::string malformed;
+
+   if (data.getBytes(cursor, magic.size()) != magic || data.getU32(cursor) != wasm::WasmVersion)
+      malformed = "not a wasm module";
+   // Section ids and sizes. The type section precedes the import section, and a module has at most one of each.
+   bool imports_read = false;
+   while (cursor && malformed.empty() && !imports_read && cursor.tell() < bytes.size()) {
+      const uint8_t  section = data.getU8(cursor);
+      const uint64_t size    = data.getULEB128(cursor);
+      const uint64_t end     = cursor.tell() + size;
+      if (section == wasm::WASM_SEC_TYPE) {
+         const uint64_t count = data.getULEB128(cursor);
+         for (uint64_t i = 0; i < count && cursor && malformed.empty(); ++i) {
+            if (data.getU8(cursor) != wasm::WASM_TYPE_FUNC) {
+               malformed = "type " + std::to_string(i) + " is not a function type";
+               break;
+            }
+            wasm_function_type type;
+            type.params  = read_value_types(data, cursor);
+            type.results = read_value_types(data, cursor);
+            module.types.push_back(std::move(type));
+         }
+      } else if (section == wasm::WASM_SEC_IMPORT) {
+         imports_read = true;
+         const uint64_t count = data.getULEB128(cursor);
+         for (uint64_t i = 0; i < count && cursor && malformed.empty(); ++i) {
+            wasm_import entry;
+            entry.module = read_wasm_name(data, cursor);
+            entry.field  = read_wasm_name(data, cursor);
+            entry.kind   = data.getU8(cursor);
+            switch (entry.kind) {
+            case wasm::WASM_EXTERNAL_FUNCTION:
+               entry.type_index = data.getULEB128(cursor);
+               if (cursor && entry.type_index >= module.types.size())
+                  malformed = "import " + entry.module + "." + entry.field + " has no type " +
+                              std::to_string(entry.type_index);
+               break;
+            case wasm::WASM_EXTERNAL_TABLE:
+               data.getU8(cursor); // element type
+               skip_wasm_limits(data, cursor);
+               break;
+            case wasm::WASM_EXTERNAL_MEMORY:
+               skip_wasm_limits(data, cursor);
+               break;
+            case wasm::WASM_EXTERNAL_GLOBAL:
+               data.getU8(cursor); // value type
+               data.getU8(cursor); // mutability
+               break;
+            case wasm::WASM_EXTERNAL_TAG:
+               data.getU8(cursor);      // attribute
+               data.getULEB128(cursor); // type index
+               break;
+            default:
+               malformed = "unknown import kind " + std::to_string(entry.kind);
+               break;
+            }
+            module.imports.push_back(std::move(entry));
+         }
+      } else {
+         data.skip(cursor, size);
+      }
+      if (cursor && malformed.empty() && cursor.tell() != end)
+         malformed = "section " + std::to_string(section) + " size does not match its contents";
+   }
+
+   if (llvm::Error error = cursor.takeError())
+      return std::move(error);
+   if (!malformed.empty())
+      return llvm::createStringError(llvm::inconvertibleErrorCode(), malformed);
+   return module;
+}
+
+/// Checks that the module at `module_path`, linked for `output`, imports only chain host functions, each with its type:
+/// functions of module "env" that `host_functions` (read from `imports_path`) lists. wasm-ld limits only undeclared
+/// calls to those names and checks no types; a function declared with [[sysio::wasm_import]] or given another import
+/// module becomes an import whatever its name. Prints an error naming each other import.
+bool check_host_imports(const std::string& module_path, const std::string& output,
+                        const host_function_list& host_functions, const std::string& imports_path) {
+   llvm::ErrorOr<std::unique_ptr<llvm::MemoryBuffer>> bytes = llvm::MemoryBuffer::getFile(module_path);
+   if (!bytes) {
+      std::cerr << "cdt-ld: error: cannot read the module linked for " << output << ": "
+                << bytes.getError().message() << std::endl;
+      return false;
+   }
+   llvm::Expected<wasm_module_imports> module = read_wasm_imports((*bytes)->getBuffer());
+   if (!module) {
+      std::cerr << "cdt-ld: error: " << output << ": " << llvm::toString(module.takeError()) << std::endl;
+      return false;
+   }
+
+   bool ok = true;
+   for (const wasm_import& entry : module->imports) {
+      const host_function_list::const_iterator host_function =
+         entry.kind == llvm::wasm::WASM_EXTERNAL_FUNCTION && entry.module == host_module
+            ? host_functions.find(entry.field)
+            : host_functions.end();
+      if (host_function == host_functions.end()) {
+         std::cerr << "cdt-ld: error: " << output << " imports " << entry.module << "." << entry.field
+                   << ", which is not a chain host function" << std::endl;
+         ok = false;
+      } else if (const wasm_function_type& declared = module->types[entry.type_index];
+                 declared != host_function->second) {
+         std::cerr << "cdt-ld: error: " << output << " imports " << entry.module << "." << entry.field << " as "
+                   << to_string(declared) << ", but the chain host function is " << to_string(host_function->second)
+                   << std::endl;
+         ok = false;
+      }
+   }
+   if (!ok) {
+      std::cerr << "cdt-ld: a contract can import only the functions of module \"" << host_module
+                << "\" listed in " << imports_path << ", with the types listed there" << std::endl;
+   }
+   return ok;
+}
+
+/// The host function list: the -imports file when given, else the toolchain's cdt.imports.
+std::string host_functions_file() {
+   if (!imports_opt.empty())
+      return imports_opt;
+   return sysio::cdt::whereami::where() + "/../" + std::string(host_functions_file_name);
+}
+
+/// Whether this links a query module (--fquery, --fquery-server, --fquery-client). A query module runs in wasm-ql, not
+/// on the chain: it exports `initialize` and its query entry points instead of `apply`.
+bool query_build() {
+   return fquery_opt || fquery_server_opt || fquery_client_opt;
+}
+
+/// A new file named by `model` (whose `%` characters are replaced to make it unique) in the temporary directory.
+llvm::Expected<llvm::sys::fs::TempFile> create_temp_file(std::string_view model) {
+   llvm::SmallString<256> path;
+   llvm::sys::path::system_temp_directory(/*ErasedOnReboot=*/true, path);
+   llvm::sys::path::append(path, model);
+   return llvm::sys::fs::TempFile::create(path);
+}
+
+/// Writes the names of `host_functions`, one per line, to a new temporary file: wasm-ld's --allow-undefined-file list.
+llvm::Expected<llvm::sys::fs::TempFile> write_host_function_names(const host_function_list& host_functions) {
+   llvm::Expected<llvm::sys::fs::TempFile> file = create_temp_file(host_names_temp_model);
+   if (!file)
+      return file.takeError();
+   llvm::raw_fd_ostream out(file->FD, /*shouldClose=*/false);
+   for (const auto& [name, type] : host_functions)
+      out << name << '\n';
+   out.flush();
+   if (out.has_error()) {
+      const std::error_code error = out.error();
+      out.clear_error();
+      llvm::consumeError(file->discard());
+      return llvm::createStringError(error, "cannot write " + file->TmpName + ": " + error.message());
+   }
+   return std::move(*file);
+}
+
+/// The file wasm-ld writes a module to. The module is checked and post-passed there, and reaches the requested output
+/// only if every step succeeds.
+struct link_output {
+   llvm::sys::fs::TempFile file;
+   bool copy_into_output; ///< whether the output is installed by copying into it rather than by renaming over it
+};
+
+/// Creates the file wasm-ld writes the module for `output` to: beside `output`, to be renamed over it as wasm-ld itself
+/// would; or, when `output` exists and is not a regular file (a device such as /dev/null, or a symlink to one), in the
+/// temporary directory, to be copied into it.
+llvm::Expected<link_output> create_link_output(const std::string& output) {
+   llvm::sys::fs::file_status status;
+   const bool copy_into_output = !llvm::sys::fs::status(output, status) && llvm::sys::fs::exists(status) &&
+                                 !llvm::sys::fs::is_regular_file(status);
+   llvm::Expected<llvm::sys::fs::TempFile> file =
+      copy_into_output ? create_temp_file(module_temp_model)
+                       : llvm::sys::fs::TempFile::create(output + std::string(module_beside_output_suffix));
+   if (!file)
+      return file.takeError();
+   return link_output{std::move(*file), copy_into_output};
+}
+
+/// Writes the bytes of the file at `from` into `output`, which exists and is not a regular file. llvm::sys::fs::copy_file
+/// would not do: on macOS it clones or copies the file with copyfile(), which refuses a device such as /dev/null.
+std::error_code write_into_output(const std::string& from, const std::string& output) {
+   llvm::ErrorOr<std::unique_ptr<llvm::MemoryBuffer>> module = llvm::MemoryBuffer::getFile(from, /*IsText=*/false);
+   if (!module)
+      return module.getError();
+   std::error_code      error;
+   llvm::raw_fd_ostream out(output, error, llvm::sys::fs::OF_None);
+   if (error)
+      return error;
+   out << (*module)->getBuffer();
+   out.close();
+   return out.error();
+}
+
+/// Installs the module of `linked` at `output` and removes `linked`'s file.
+llvm::Error install_link_output(link_output& linked, const std::string& output) {
+   if (!linked.copy_into_output)
+      return linked.file.keep(output);
+   const std::error_code error = write_into_output(linked.file.TmpName, output);
+   llvm::consumeError(linked.file.discard());
+   if (error)
+      return llvm::createStringError(error, "cannot write " + output + ": " + error.message());
+   return llvm::Error::success();
+}
+
 // Substrings that, if present in wasm-ld stderr, indicate the contract is reaching
 // softfloat-backed compiler builtins without --use-rt. Two layers:
 //   1. compiler-rt entry points (__multf3, __fixtfti, ...) -- unresolved if librt.a
@@ -198,6 +606,104 @@ bool run_link_time_finalize(Options& opts) {
    opts.ld_options.push_back(dispatch_obj);
    return true;
 }
+/// Links a wasm module. wasm-ld writes it to a new file (see create_link_output), where it is checked against the chain
+/// host functions, unless it is a query module, and post-passed; only then does it reach the requested output. A
+/// failed link removes that file and leaves the requested output untouched.
+int link_wasm(Options& opts) {
+   // Publish the complete contract ABI + a single strong dispatcher from every .desc
+   // before linking (see run_link_time_finalize). No-op for non-contract links; aborts the
+   // link if finalize fails for an identified contract.
+   if (!run_link_time_finalize(opts)) {
+      std::cerr << "Exit due to link-time ABI/dispatch finalize failure" << std::endl;
+      return -1;
+   }
+
+   const std::string imports_path = host_functions_file();
+   llvm::Expected<host_function_list> host_functions = read_host_functions(imports_path);
+   if (!host_functions) {
+      std::cerr << "cdt-ld: error: " << llvm::toString(host_functions.takeError()) << std::endl;
+      return -1;
+   }
+   llvm::Expected<llvm::sys::fs::TempFile> host_names = write_host_function_names(*host_functions);
+   if (!host_names) {
+      std::cerr << "cdt-ld: error: " << llvm::toString(host_names.takeError()) << std::endl;
+      return -1;
+   }
+   auto discard_host_names = llvm::make_scope_exit([&] { llvm::consumeError(host_names->discard()); });
+
+   llvm::Expected<link_output> linked = create_link_output(opts.output_fn);
+   if (!linked) {
+      std::cerr << "cdt-ld: error: cannot create the file to link " << opts.output_fn << " into: "
+                << llvm::toString(linked.takeError()) << std::endl;
+      return -1;
+   }
+   bool handed_over = false; // install_link_output removes the file itself
+   auto discard_module = llvm::make_scope_exit([&] {
+      if (!handed_over)
+         llvm::consumeError(linked->file.discard());
+   });
+   const std::string& module_path = linked->file.TmpName;
+   opts.ld_options.push_back("--allow-undefined-file=" + host_names->TmpName);
+   opts.ld_options.push_back("-o");
+   opts.ld_options.push_back(module_path);
+
+   // Capture wasm-ld stderr so we can detect specific unresolved-symbol patterns
+   // (softfloat builtins -> hint to pass --use-rt) and still echo the original
+   // diagnostics through to the terminal.
+   llvm::SmallString<64> stderr_path;
+   if (llvm::sys::fs::createTemporaryFile("cdt-ld-stderr", "log", stderr_path)) {
+      std::cerr << "cdt-ld: failed to create temp file for wasm-ld stderr capture" << std::endl;
+      return -1;
+   }
+   auto delete_stderr = llvm::make_scope_exit([&]{ llvm::sys::fs::remove(stderr_path); });
+
+   bool wasmld_ok = sysio::cdt::environment::exec_subprogram(
+         "wasm-ld", opts.ld_options, false, std::nullopt, std::nullopt,
+         std::string(stderr_path.str()));
+
+   bool softfloat_unresolved = replay_stderr_and_check_softfloat(std::string(stderr_path.str()));
+
+   if (!wasmld_ok) {
+      std::cerr << "Exit due to wasm-ld failure" << std::endl;
+      if (softfloat_unresolved && !use_rt_opt) {
+         std::cerr << "\ncdt-ld: the contract references softfloat-backed compiler builtins\n"
+                      "(long double / float128 ops). Pass --use-rt to link libsf into the\n"
+                      "contract; it is opt-in because softfloat is large." << std::endl;
+      }
+      return -1;
+   }
+   uint64_t module_size = 0;
+   if (llvm::sys::fs::file_size(module_path, module_size) || module_size == 0) {
+      std::cerr << "Exit due to failure to write file" << std::endl;
+      return -1;
+   }
+
+   // The chain refuses code that imports anything but its host functions; fail the link rather than the setcode.
+   if (!query_build() && !check_host_imports(module_path, opts.output_fn, *host_functions, imports_path)) {
+      std::cerr << "Exit due to imports that are not chain host functions" << std::endl;
+      return -1;
+   }
+
+   // finally any post processing
+   if (!fno_post_pass_opt) {
+      if ( !llvm::sys::fs::exists( opts.sysio_pp_dir+"/sysio-pp" ) ) {
+         std::cerr << "Error: sysio.pp not found! (Try reinstalling sysio.cdt)" << std::endl;
+         return -1;
+      }
+
+      if (!sysio::cdt::environment::exec_subprogram("sysio-pp", {module_path})) {
+         std::cerr << "sysio-pp failed" << std::endl;
+         return -1;
+      }
+   }
+
+   handed_over = true;
+   if (llvm::Error error = install_link_output(*linked, opts.output_fn)) {
+      std::cerr << "cdt-ld: error: " << llvm::toString(std::move(error)) << std::endl;
+      return -1;
+   }
+   return 0;
+}
 } // namespace
 
 int main(int argc, const char **argv) {
@@ -208,70 +714,20 @@ int main(int argc, const char **argv) {
   cl::ParseCommandLineOptions(argc, argv, "cdt-ld (WebAssembly linker)");
   Options opts = CreateOptions();
 
-  std::string line;
-  if (opts.native) {
+  if (!opts.native)
+     return link_wasm(opts);
+
+  opts.ld_options.push_back("-o");
+  opts.ld_options.push_back(opts.output_fn);
 #ifdef __APPLE__
-     if (!sysio::cdt::environment::exec_subprogram("ld", opts.ld_options, true))
+  if (!sysio::cdt::environment::exec_subprogram("ld", opts.ld_options, true))
 #else
-     if (!sysio::cdt::environment::exec_subprogram("ld.lld", opts.ld_options))
+  if (!sysio::cdt::environment::exec_subprogram("ld.lld", opts.ld_options))
 #endif
-         return -1;
-  } else {
-      // Publish the complete contract ABI + a single strong dispatcher from every .desc
-      // before linking (see run_link_time_finalize). No-op for non-contract links; aborts the
-      // link if finalize fails for an identified contract.
-      if (!run_link_time_finalize(opts)) {
-         std::cerr << "Exit due to link-time ABI/dispatch finalize failure" << std::endl;
-         return -1;
-      }
-
-      // Capture wasm-ld stderr so we can detect specific unresolved-symbol patterns
-      // (softfloat builtins -> hint to pass --use-rt) and still echo the original
-      // diagnostics through to the terminal.
-      llvm::SmallString<64> stderr_path;
-      if (llvm::sys::fs::createTemporaryFile("cdt-ld-stderr", "log", stderr_path)) {
-         std::cerr << "cdt-ld: failed to create temp file for wasm-ld stderr capture" << std::endl;
-         return -1;
-      }
-      auto delete_stderr = llvm::make_scope_exit([&]{ llvm::sys::fs::remove(stderr_path); });
-
-      bool wasmld_ok = sysio::cdt::environment::exec_subprogram(
-            "wasm-ld", opts.ld_options, false, std::nullopt, std::nullopt,
-            std::string(stderr_path.str()));
-
-      bool softfloat_unresolved = replay_stderr_and_check_softfloat(std::string(stderr_path.str()));
-
-      if (!wasmld_ok) {
-         std::cerr << "Exit due to wasm-ld failure" << std::endl;
-         if (softfloat_unresolved && !use_rt_opt) {
-            std::cerr << "\ncdt-ld: the contract references softfloat-backed compiler builtins\n"
-                         "(long double / float128 ops). Pass --use-rt to link libsf into the\n"
-                         "contract; it is opt-in because softfloat is large." << std::endl;
-         }
-         return -1;
-      }
-  }
+     return -1;
   if ( !llvm::sys::fs::exists( opts.output_fn ) ) {
      std::cerr << "Exit due to failure to write file" << std::endl;
      return -1;
   }
-
-  // finally any post processing
-  if (!fno_post_pass_opt && !opts.native) {
-     if ( !llvm::sys::fs::exists( opts.sysio_pp_dir+"/sysio-pp" ) ) {
-        std::cerr << "Error: sysio.pp not found! (Try reinstalling sysio.cdt)" << std::endl;
-        return -1;
-     }
-
-     if (!sysio::cdt::environment::exec_subprogram("sysio-pp", {opts.output_fn})) {
-        std::cerr << "sysio-pp failed" << std::endl;
-        return -1;
-     }
-
-     if ( !llvm::sys::fs::exists( opts.output_fn ) ) {
-        std::cerr << "Exit due to failure to write file" << std::endl;
-        return -1;
-     }
-   }
   return 0;
 }

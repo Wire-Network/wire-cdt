@@ -920,6 +920,7 @@ static Options CreateOptions(bool add_defaults=true) {
    for ( auto library : l_opt ) {
       ldopts.emplace_back("-l"+library);
    }
+   // cdt-ld adds the linker's -o, and for a wasm link its --allow-undefined-file list, itself.
    if (o_opt.empty()) {
 #ifndef ONLY_LD
       if (inputs.size() == 1) {
@@ -937,35 +938,26 @@ static Options CreateOptions(bool add_defaults=true) {
          llvm::sys::path::replace_extension(fn, "");
          llvm::sys::path::replace_extension(fn, fnative_opt ? "" : ".wasm");
          output_fn = fn.str();
-         ldopts.emplace_back("-o"+output_fn);
       } else {
          output_fn = "a.out";
-         ldopts.emplace_back("-o"+output_fn);
       }
 #endif
       has_o_opt = false;
    }
    else {
+#ifndef ONLY_LD
       ldopts.emplace_back("-o");
       ldopts.emplace_back(o_opt);
+#endif
       output_fn = o_opt;
       has_o_opt = true;
    }
 
-   if (!fnative_opt) {
 #ifndef ONLY_LD
-      if (!imports_opt.empty()) {
-         ldopts.emplace_back("-imports="+imports_opt);
-      }
-#else
-      if (!imports_opt.empty()) {
-         ldopts.emplace_back("--allow-undefined-file="+imports_opt);
-      }
-      else {
-         ldopts.emplace_back("--allow-undefined-file="+sysio::cdt::whereami::where()+"/../cdt.imports");
-      }
-#endif
+   if (!fnative_opt && !imports_opt.empty()) {
+      ldopts.emplace_back("-imports="+imports_opt);
    }
+#endif
 
 #ifndef ONLY_LD
 #ifdef CPP_COMP
