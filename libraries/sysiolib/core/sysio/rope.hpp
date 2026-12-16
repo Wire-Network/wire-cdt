@@ -210,10 +210,10 @@ namespace sysio {
             return size;
          }
          
-         /// Prints the rope's text.
+         /// Prints the rope's text, all of it, in as many `print_fmt` calls as it needs.
          void print()const {
             char* text = c_str();
-            sysio::print_fmt( "{}", std::string_view( text, size ) );
+            sysio::print( std::string_view( text, size ) );
             delete[] text;
          }
          

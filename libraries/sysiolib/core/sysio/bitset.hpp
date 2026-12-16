@@ -163,7 +163,7 @@ struct bitset {
             bs.set(num_bits - i - 1); // high bitset indexes come first in the JSON representation
             break;
          default:
-            throw std::invalid_argument( "unexpected character in bitset string representation" );
+            sysio::check( false, "unexpected character in bitset string representation" );
             break;
          }
       }
@@ -171,11 +171,9 @@ struct bitset {
       return bs;
    }
 
-   /// Prints the bits as a string of `0` and `1`.
+   /// Prints the bits as a string of `0` and `1`, all of them, in as many `print_fmt` calls as they need.
    void print() const {
-      auto s = to_string();
-      if (!s.empty())
-         sysio::print_fmt("{}", s);
+      sysio::print(to_string());
    }
 
    // binary representation

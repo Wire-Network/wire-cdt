@@ -6,7 +6,9 @@
  */
 #include <sysio/sysio.hpp>
 #include <sysio/asset.hpp>
+#include <sysio/bitset.hpp>
 #include <sysio/fixed_bytes.hpp>
+#include <sysio/rope.hpp>
 #include <sysio/tester.hpp>
 
 #include <array>
@@ -262,6 +264,14 @@ SYSIO_TEST_BEGIN(print_whole_test)
    CHECK_EQUAL( joined( record( [&]() { prints_l( text.data(), text.size() ); } ) ), text )
    CHECK_EQUAL( record( [&]() { sysio::printl( text.data(), 0 ); } ).size(), 0u )
    CHECK_EQUAL( record( [&]() { sysio::print( "" ); } ).size(), 0u )
+   // A rope and a bitset longer than one call's 4 KiB output print whole through their print() members.
+   const sysio::rope long_rope{ std::string_view( text ) };
+   CHECK_EQUAL( joined( record( [&]() { long_rope.print(); } ) ), text )
+   sysio::bitset long_bits;
+   long_bits.resize( 5000 );
+   for ( std::size_t i = 0; i < 5000; i += 3 ) long_bits.set( i );
+   CHECK_EQUAL( long_bits.to_string().size(), 5000u )
+   CHECK_EQUAL( joined( record( [&]() { long_bits.print(); } ) ), long_bits.to_string() )
    {
       std::vector<unsigned char> raw( 3000 );
       std::string                hex;
@@ -283,6 +293,15 @@ SYSIO_TEST_BEGIN(print_whole_test)
       const std::span<const std::byte> byte_span( reinterpret_cast<const std::byte*>( raw.data() ), raw.size() );
       CHECK_EQUAL( joined( record( [&]() { sysio::print( byte_span ); } ) ), hex )
       CHECK_EQUAL( joined( record( [&]() { sysio::cout << bytes_span; } ) ), hex )
+      // fixed_bytes prints whole the same way, through its print() member, print and cout; 2049 bytes pass the 2 KiB
+      // limit on the bytes of one call.
+      std::array<uint8_t, 2049> long_raw{};
+      for ( std::size_t i = 0; i < long_raw.size(); ++i ) long_raw[i] = static_cast<uint8_t>( i );
+      const sysio::fixed_bytes<2049> long_bytes( long_raw );
+      const std::string long_hex = hex.substr( 0, 2 * 2049 );
+      CHECK_EQUAL( joined( record( [&]() { long_bytes.print(); } ) ), long_hex )
+      CHECK_EQUAL( joined( record( [&]() { sysio::print( long_bytes ); } ) ), long_hex )
+      CHECK_EQUAL( joined( record( [&]() { sysio::cout << long_bytes; } ) ), long_hex )
    }
 SYSIO_TEST_END
 

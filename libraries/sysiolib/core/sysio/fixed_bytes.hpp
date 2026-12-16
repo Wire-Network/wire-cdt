@@ -245,10 +245,10 @@ namespace sysio {
          }
 
          /**
-          * Prints fixed_bytes as a lowercase hexadecimal string
+          * Prints fixed_bytes as a lowercase hexadecimal string, all of it, in as many `print_fmt` calls as it needs
           */
          inline void print()const {
-            sysio::print_fmt( "{}", *this );
+            sysio::print( *this );
          }
 
          /// @cond OPERATORS
@@ -394,6 +394,10 @@ namespace sysio {
       static char* pack( char* out, const fixed_bytes<Size>& value ) {
          const std::array<uint8_t, Size> bytes = value.extract_as_byte_array();
          return print_detail::put_counted( out, bytes.data(), Size );
+      }
+      /// The bytes `print` of one `fixed_bytes` prints whole.
+      static std::array<uint8_t, Size> as_bytes( const fixed_bytes<Size>& value ) {
+         return value.extract_as_byte_array();
       }
    };
 }
