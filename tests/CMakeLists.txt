@@ -150,10 +150,18 @@ add_test(NAME contract_abi_incremental_tests
 set_property(TEST contract_abi_incremental_tests PROPERTY LABELS toolchain_tests)
 
 # Runs every integration suite on every runtime, through the per-suite, per-runtime entries that
-# tests/integration/CMakeLists.txt registers.
+# tests/integration/CMakeLists.txt registers, half the host's processors at a time. The entry reserves that many
+# processors, so a parallel ctest of the whole suite counts them.
 if (sysio_FOUND)
+   include(ProcessorCount)
+   ProcessorCount(integration_processors)
+   math(EXPR integration_parallel_level "${integration_processors} / 2")
+   if (integration_parallel_level LESS 1)
+      set(integration_parallel_level 1)
+   endif()
    add_test(NAME integration_tests
-      COMMAND ${CMAKE_CTEST_COMMAND} --output-on-failure
+      COMMAND ${CMAKE_CTEST_COMMAND} --output-on-failure --parallel ${integration_parallel_level}
       WORKING_DIRECTORY ${CMAKE_BINARY_DIR}/tests/integration)
    set_property(TEST integration_tests PROPERTY LABELS integration_tests)
+   set_property(TEST integration_tests PROPERTY PROCESSORS ${integration_parallel_level})
 endif()
