@@ -311,7 +311,7 @@ Both **skip generation when `output` is empty**, which is how they run in valida
 
 | Macro | Purpose |
 |---|---|
-| `add_contract(CONTRACT_NAME TARGET srcs...)` | build a WASM contract (adds `-abigen`, `-abigen_output=`, `-contract`, and `-abigen_source_dir=`, so `<CONTRACT_NAME>.contracts.md` / `.clauses.md` beside the source go into the ABI) |
+| `add_contract(CONTRACT_NAME TARGET srcs...)` | build a WASM contract (adds `-abigen`, `-abigen_output=`, `-contract`, and `-abigen_source_dir=` per source directory, so `<CONTRACT_NAME>.contracts.md` / `.clauses.md` beside a source go into the ABI) |
 | `target_ricardian_directory(TARGET DIR)` | point at `*.contracts.md` / `*.clauses.md`; searched before the source directory, then the compiler's working directory |
 | `add_native_contract(TARGET ... CONTRACT_CLASS ... )` | build a dlopen-able `*_native.so` for the native-module runtime |
 | `add_contract_native(CONTRACT_NAME TARGET ...)` | native build of a contract target |

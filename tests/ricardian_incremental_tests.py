@@ -47,6 +47,17 @@ def add_explicit_directory(source, contract):
         cmake.write('target_ricardian_directory(hello "${CMAKE_CURRENT_SOURCE_DIR}/ricardian")\n')
 
 
+def assert_ricardian_abi(build, contract, clause):
+    """Rebuild and check both texts, so an edit cannot silently drop the other file."""
+    abi = json.loads(build_abi(build))
+    actions = {action["name"]: action["ricardian_contract"] for action in abi["actions"]}
+    if actions["hi"] != contract:
+        raise AssertionError(f"Expected hi contract {contract!r}, got {actions['hi']!r}")
+    expected = [{"id": "Disclaimer", "body": clause}]
+    if abi["ricardian_clauses"] != expected:
+        raise AssertionError(f"Expected clauses {expected}, got {abi['ricardian_clauses']}")
+
+
 def check_source_ricardian_files(root, cdt, repo, include):
     """Build with both files beside hello.cpp, then change one input per rebuild."""
     source = root / "source,with,commas"
@@ -55,28 +66,45 @@ def check_source_ricardian_files(root, cdt, repo, include):
     contracts = source / "hello.contracts.md"
     clauses = source / "hello.clauses.md"
 
-    def assert_ricardian_abi(contract, clause):
-        """Check both texts so an edit cannot silently drop the other file."""
-        abi = json.loads(build_abi(build))
-        actions = {action["name"]: action["ricardian_contract"] for action in abi["actions"]}
-        if actions["hi"] != contract:
-            raise AssertionError(f"Expected hi contract {contract!r}, got {actions['hi']!r}")
-        expected = [{"id": "Disclaimer", "body": clause}]
-        if abi["ricardian_clauses"] != expected:
-            raise AssertionError(f"Expected clauses {expected}, got {abi['ricardian_clauses']}")
-
     contracts.write_text(CONTRACT_HEADING + "Original contract")
     clauses.write_text(CLAUSE_HEADING + "Original clause")
     configure(source, build, cdt, include)
-    assert_ricardian_abi("Original contract", "Original clause")
+    assert_ricardian_abi(build, "Original contract", "Original clause")
     contracts.write_text(CONTRACT_HEADING + "Updated contract")
-    assert_ricardian_abi("Updated contract", "Original clause")
+    assert_ricardian_abi(build, "Updated contract", "Original clause")
     clauses.write_text(CLAUSE_HEADING + "Updated clause")
-    assert_ricardian_abi("Updated contract", "Updated clause")
+    assert_ricardian_abi(build, "Updated contract", "Updated clause")
 
     # A caller can override one source-adjacent file and keep the other as a fallback.
     add_explicit_directory(source, "Explicit contract")
-    assert_ricardian_abi("Explicit contract", "Updated clause")
+    assert_ricardian_abi(build, "Explicit contract", "Updated clause")
+
+
+def check_nested_source_ricardian_files(root, cdt, repo, include):
+    """Find and track the files beside a source in a subdirectory of the CMakeLists.txt that adds it."""
+    project = root / "nested"
+    source = project / "src"
+    build = root / "nested-build"
+    source.mkdir(parents=True)
+    shutil.copyfile(repo / "examples/hello/src/hello.cpp", source / "hello.cpp")
+    shutil.copyfile(repo / "examples/hello/include/hello.hpp", source / "hello.hpp")
+    (project / "CMakeLists.txt").write_text(
+        "cmake_minimum_required(VERSION 3.16)\n"
+        "project(hello)\n"
+        "find_package(cdt REQUIRED)\n"
+        "add_contract(hello hello src/hello.cpp)\n"
+        'target_include_directories(hello PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")\n'
+    )
+    contracts = source / "hello.contracts.md"
+    clauses = source / "hello.clauses.md"
+    contracts.write_text(CONTRACT_HEADING + "Nested contract")
+    clauses.write_text(CLAUSE_HEADING + "Nested clause")
+    configure(project, build, cdt, include)
+    assert_ricardian_abi(build, "Nested contract", "Nested clause")
+    contracts.write_text(CONTRACT_HEADING + "Updated nested contract")
+    assert_ricardian_abi(build, "Updated nested contract", "Nested clause")
+    clauses.write_text(CLAUSE_HEADING + "Updated nested clause")
+    assert_ricardian_abi(build, "Updated nested contract", "Updated nested clause")
 
 
 def check_explicit_directory_precedes_working_directory(root, cdt, repo, include):
@@ -95,6 +123,7 @@ def main(cdt, repo, include):
     with tempfile.TemporaryDirectory() as work:
         root = Path(work)
         check_source_ricardian_files(root, cdt, repo, include)
+        check_nested_source_ricardian_files(root, cdt, repo, include)
         check_explicit_directory_precedes_working_directory(root, cdt, repo, include)
         hello = root / "hello"
         shutil.copytree(repo / "examples/hello", hello)
