@@ -1,0 +1,278 @@
+name: "Nightly Integration Tests"
+
+# Builds wire-cdt master and wire-sysio master and runs the integration tests (tests/integration) on sys-vm,
+# sys-vm-jit and sys-vm-oc. A scheduled run skips the build when the same pair of master commits has already
+# passed; a manual dispatch always runs.
+on:
+  schedule:
+    - cron: "17 7 * * *"
+  workflow_dispatch:
+
+permissions:
+  # packages: the job container is a private builder image.
+  contents: read
+  packages: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  WIRE_SYSIO_REPOSITORY: Wire-Network/wire-sysio
+  # The branch built in both repositories.
+  TESTED_BRANCH: master
+  # The cache entry that records a passed pair of commits. Its lookup and its save must name the same path.
+  PASSED_MARKER: .integration-tests-passed
+
+jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-24.04
+    outputs:
+      cdt-sha: ${{ steps.shas.outputs.cdt-sha }}
+      sysio-sha: ${{ steps.shas.outputs.sysio-sha }}
+      marker-key: ${{ steps.shas.outputs.marker-key }}
+      passed: ${{ steps.passed.outputs.cache-hit }}
+      run: ${{ steps.decide.outputs.run }}
+      image: ${{ steps.image.outputs.image }}
+    steps:
+      - name: Resolve master commits
+        id: shas
+        run: |
+          set -euo pipefail
+          resolve() {
+            local sha
+            sha="$(git ls-remote "https://github.com/$1.git" "refs/heads/${TESTED_BRANCH}" | cut -f1)"
+            if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::error::Could not resolve ${TESTED_BRANCH} of $1" >&2
+              return 1
+            fi
+            echo "$sha"
+          }
+          cdt_sha="$(resolve "$GITHUB_REPOSITORY")"
+          sysio_sha="$(resolve "$WIRE_SYSIO_REPOSITORY")"
+          echo "cdt-sha=$cdt_sha" >> "$GITHUB_OUTPUT"
+          echo "sysio-sha=$sysio_sha" >> "$GITHUB_OUTPUT"
+          echo "marker-key=integration-tests-passed-${cdt_sha}-${sysio_sha}" >> "$GITHUB_OUTPUT"
+      - name: Look up a passed run of these commits
+        id: passed
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ env.PASSED_MARKER }}
+          key: ${{ steps.shas.outputs.marker-key }}
+          lookup-only: true
+      - name: Decide
+        id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+          PASSED: ${{ steps.passed.outputs.cache-hit }}
+          CDT_SHA: ${{ steps.shas.outputs.cdt-sha }}
+          SYSIO_SHA: ${{ steps.shas.outputs.sysio-sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT" == "workflow_dispatch" ]]; then
+            run=true
+            verdict="Running: manual dispatch."
+          elif [[ "$PASSED" == "true" ]]; then
+            run=false
+            verdict="Skipped: this pair of commits already passed."
+          else
+            run=true
+            verdict="Running: this pair of commits has not passed yet."
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          {
+            echo "- wire-cdt ${TESTED_BRANCH}: \`${CDT_SHA}\`"
+            echo "- wire-sysio ${TESTED_BRANCH}: \`${SYSIO_SHA}\`"
+            echo "- ${verdict}"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Discover Platforms
+        id: discover
+        if: steps.decide.outputs.run == 'true'
+        uses: Wire-Network/discover-platforms-action@v2
+        with:
+          platform-file: .cicd/platforms.json
+          password: ${{secrets.GH_TOKEN}}
+          package-name: builders-cdt
+      - name: Select the ubuntu24 image
+        id: image
+        if: steps.decide.outputs.run == 'true'
+        env:
+          PLATFORMS: ${{ steps.discover.outputs.platforms }}
+          MISSING: ${{ steps.discover.outputs.missing-platforms }}
+        run: |
+          set -euo pipefail
+          if jq -e 'index("ubuntu24")' <<<"$MISSING" >/dev/null; then
+            echo "::error::The ubuntu24 builder image is not published; the Build & Test workflow publishes it."
+            exit 1
+          fi
+          echo "image=$(jq -r '.ubuntu24.image' <<<"$PLATFORMS")" >> "$GITHUB_OUTPUT"
+  integration-tests:
+    name: Integration Tests
+    needs: plan
+    if: needs.plan.outputs.run == 'true'
+    runs-on: ubuntu-24.04
+    container: ${{ needs.plan.outputs.image }}
+    env:
+      # wire-sysio enables all three runtimes on x86_64 Linux; the Test step fails when one has no tests.
+      INTEGRATION_TEST_RUNTIMES: sys-vm sys-vm-jit sys-vm-oc
+      CCACHE_MAXSIZE: "10G"
+      CCACHE_COMPRESS: "true"
+      CCACHE_COMPRESSLEVEL: "6"
+      # cdt-cc/cdt-cpp are reproducible but rebuilt in every clean CI tree, so
+      # their timestamps are not a stable compiler identity.
+      CCACHE_COMPILERCHECK: content
+    steps:
+        - uses: actions/checkout@v5
+          with:
+            ref: ${{ needs.plan.outputs.cdt-sha }}
+            submodules: recursive
+        - name: Install wire-sysio build dependencies
+          run: |
+            # wire-sysio uses libstdc++ 14 library features and runs a Java parser generator at configure
+            # time. libbz2-dev and libltdl-dev complete the packages of its own builder image that this
+            # image lacks.
+            apt-get update
+            apt-get install -y --no-install-recommends \
+              openjdk-21-jre-headless libstdc++-14-dev libbz2-dev libltdl-dev
+        - name: Check out wire-sysio
+          uses: actions/checkout@v5
+          with:
+            repository: ${{ env.WIRE_SYSIO_REPOSITORY }}
+            ref: ${{ needs.plan.outputs.sysio-sha }}
+            path: wire-sysio
+            submodules: true
+        - name: Restore wire-sysio vcpkg binary archives
+          id: restore-sysio-vcpkg-binary
+          uses: actions/cache/restore@v5
+          with:
+            path: .vcpkg-binary-cache-sysio
+            # Stable key per wire-sysio vcpkg manifest, saved on an exact-key miss only.
+            key: ${{ runner.os }}-ubuntu24-sysio-vcpkg-binary-${{ hashFiles('wire-sysio/vcpkg.json', 'wire-sysio/vcpkg-configuration.json', 'wire-sysio/.github/vcpkg-triplets/**') }}
+            restore-keys: |
+              ${{ runner.os }}-ubuntu24-sysio-vcpkg-binary-
+        - name: Restore wire-sysio ccache
+          id: restore-sysio-ccache
+          uses: actions/cache/restore@v5
+          with:
+            path: .ccache-sysio
+            key: ${{ runner.os }}-ubuntu24-sysio-ccache-${{ needs.plan.outputs.sysio-sha }}
+            restore-keys: |
+              ${{ runner.os }}-ubuntu24-sysio-ccache-
+        - name: Build wire-sysio tester libraries
+          env:
+            # One build of the libraries is about 100 MB of objects; the cap keeps a few wire-sysio
+            # commits' worth and bounds the saved cache.
+            CCACHE_MAXSIZE: "1G"
+          run: |
+            # CC and CXX come from the platform image.
+            chown -R "$(id -u):$(id -g)" "$PWD"
+            export CCACHE_DIR="$PWD/.ccache-sysio"
+            export VCPKG_BINARY_SOURCES="clear;files,$PWD/.vcpkg-binary-cache-sysio,readwrite"
+            bash .github/scripts/build-sysio-tester.sh wire-sysio wire-sysio/build "$(nproc)"
+            df -h .
+        # The wire-sysio saves sit right after its build so a CDT or test failure below still banks them.
+        - name: Save wire-sysio vcpkg binary archives
+          if: ${{ success() && steps.restore-sysio-vcpkg-binary.outputs.cache-hit != 'true' }}
+          uses: actions/cache/save@v5
+          with:
+            path: .vcpkg-binary-cache-sysio
+            key: ${{ steps.restore-sysio-vcpkg-binary.outputs.cache-primary-key }}
+        - name: Save wire-sysio ccache
+          if: ${{ always() && steps.restore-sysio-ccache.outputs.cache-primary-key != '' && steps.restore-sysio-ccache.outputs.cache-hit != 'true' }}
+          uses: actions/cache/save@v5
+          with:
+            path: .ccache-sysio
+            key: ${{ steps.restore-sysio-ccache.outputs.cache-primary-key }}
+        - name: Restore vcpkg binary archives
+          # Restore only: the Build & Test workflow saves CDT's archives under this key.
+          uses: actions/cache/restore@v5
+          with:
+            path: .vcpkg-binary-cache
+            key: ${{ runner.os }}-ubuntu24-vcpkg-binary-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', '.github/vcpkg-triplets/**') }}
+            restore-keys: |
+              ${{ runner.os }}-ubuntu24-vcpkg-binary-
+        - name: Restore ccache
+          id: restore-ccache
+          uses: actions/cache/restore@v5
+          with:
+            path: .ccache
+            # Not the Build & Test key: libstdc++ 14, installed above, changes every host object and so
+            # the identity of the CDT wrappers too.
+            key: ${{ runner.os }}-ubuntu24-ccache-cdt-integration-v1-${{ needs.plan.outputs.cdt-sha }}
+            restore-keys: |
+              ${{ runner.os }}-ubuntu24-ccache-cdt-integration-v1-
+        - name: Build CDT with the integration tests
+          run: |
+            # The Build & Test workflow's configure, plus the integration tests.
+            export CCACHE_DIR="$PWD/.ccache"
+            # VCPKG_BINARY_SOURCES only works as an environment variable: vcpkg.cmake
+            # consumes no -D of that name.
+            export VCPKG_BINARY_SOURCES="clear;files,$PWD/.vcpkg-binary-cache,readwrite"
+            ./vcpkg/bootstrap-vcpkg.sh
+
+            cmake -B build -S . -G Ninja \
+              -DCMAKE_C_COMPILER="$CC" \
+              -DCMAKE_CXX_COMPILER="$CXX" \
+              -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+              -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+              -DCMAKE_MAKE_PROGRAM=/usr/bin/ninja \
+              -DCMAKE_TOOLCHAIN_FILE="$PWD/vcpkg/scripts/buildsystems/vcpkg.cmake" \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DVCPKG_TARGET_TRIPLET=x64-linux-release \
+              -DVCPKG_HOST_TRIPLET=x64-linux-release \
+              -DVCPKG_OVERLAY_TRIPLETS="$PWD/.github/vcpkg-triplets" \
+              -DENABLE_INTEGRATION_TESTS=ON \
+              -Dsysio_DIR="$PWD/wire-sysio/build/lib/cmake/sysio"
+
+            cmake --build build -- -j "$(nproc)"
+        - name: Save ccache
+          if: ${{ always() && steps.restore-ccache.outputs.cache-primary-key != '' && steps.restore-ccache.outputs.cache-hit != 'true' }}
+          uses: actions/cache/save@v5
+          with:
+            path: .ccache
+            key: ${{ steps.restore-ccache.outputs.cache-primary-key }}
+        - name: Test
+          run: |
+            # INTEGRATION_TEST_RUNTIMES is split on purpose: one argument per runtime.
+            bash .github/scripts/run-integration-tests.sh build "$(nproc)" $INTEGRATION_TEST_RUNTIMES
+  record-pass:
+    name: Record the passed commits
+    needs: [plan, integration-tests]
+    # Runs after a pass, unless the pair was already recorded (a manual dispatch reruns a recorded pair).
+    if: ${{ success() && needs.plan.outputs.passed != 'true' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Write the marker
+        env:
+          CDT_SHA: ${{ needs.plan.outputs.cdt-sha }}
+          SYSIO_SHA: ${{ needs.plan.outputs.sysio-sha }}
+        run: echo "wire-cdt ${CDT_SHA} wire-sysio ${SYSIO_SHA}" > "$PASSED_MARKER"
+      # Saved on the same runner image as the lookup in the plan job, so both use the same cache version.
+      - uses: actions/cache/save@v5
+        with:
+          path: ${{ env.PASSED_MARKER }}
+          key: ${{ needs.plan.outputs.marker-key }}
+  notification:
+    name: Send Notification
+    needs: [plan, integration-tests, record-pass]
+    # Only a failed or cancelled run notifies; a passing or skipped night sends nothing.
+    if: ${{ always() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Send Notification
+        uses: Wire-Network/notification-action@v1
+        with:
+          webhook-url: ${{ secrets.WEBHOOK_URL }}
+          notification-type: 1
+          workflow-name: "CDT Nightly Integration Tests"
+          # SPACE-separated `job:status` pairs (see build.yaml).
+          job-results: >-
+            plan:${{ needs.plan.result }}
+            integration-tests:${{ needs.integration-tests.result }}
+            record-pass:${{ needs.record-pass.result }}
+          github-context: ${{ toJSON(github) }}

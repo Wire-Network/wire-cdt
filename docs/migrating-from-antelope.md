@@ -297,12 +297,13 @@ the metadata above, secondary indices included), `ricardian_clauses`, `enums`, `
 
 The `db_store_i64` / `db_find_i64` / `db_idx64_*` / `db_idx128_*` / `db_idx256_*` /
 `db_idx_double_*` / `db_idx_long_double_*` intrinsics do not exist on Wire. The chain exports none
-of them. Where you find out depends on how the intrinsic was declared. A plain `extern "C"`
-declaration is a link error — `wasm-ld: undefined symbol: db_store_i64`. One carrying
+of them, so a call to one fails the link however the intrinsic was declared. A plain `extern "C"`
+declaration fails in wasm-ld — `wasm-ld: undefined symbol: db_store_i64`. One carrying
 `__attribute__((sysio_wasm_import))`, which is how `<sysio/db.h>` declared them, emits an explicit
-WASM import and links, so it fails at deploy instead. `<sysio/db.h>` is a stub that forwards to
-`<sysio/kv.h>`. Contract state lives in a key-value store addressed by a compile-time
-`table_id`.
+WASM import, which cdt-ld refuses —
+`cdt-ld: error: <contract>.wasm imports env.db_store_i64, which is not a chain host function`.
+`<sysio/db.h>` is a stub that forwards to `<sysio/kv.h>`. Contract state lives in a key-value store
+addressed by a compile-time `table_id`.
 
 Code that called those intrinsics directly must be rewritten. Code that used `multi_index` — which
 is nearly all of it — keeps its table declarations. What needs editing is the iterator sweep and
@@ -656,6 +657,11 @@ Antelope; what changed is only *who* the payment lands on by default.
 
 ## Step 4 — host functions added and removed
 
+`cdt.imports`, at the toolchain root, lists every host function with its wasm type, and cdt-ld checks each linked
+contract against it. A call to a function the chain does not have, or a declaration whose type differs from the
+chain's, fails the link with an error naming the import — for example
+`cdt-ld: error: <contract>.wasm imports env.kv_erase as (func (param i32 i32 i32) (result i64)), but the chain host function is (func (param i32 i32 i32) (result i32))`.
+
 ### Added on Wire
 
 | Function(s) | Purpose |
@@ -687,7 +693,7 @@ Antelope; what changed is only *who* the payment lands on by default.
 | `set_proposed_producers_ex` | `set_proposed_producers`, which now takes the packed `producer_authority` schedule. Convert a legacy `producer_key` schedule with `sysio::to_producer_authorities`. |
 | `get_blockchain_parameters_packed`, `set_blockchain_parameters_packed` | `get_parameters_packed` / `set_parameters_packed`, by parameter id. The `sysio::get_blockchain_parameters` / `set_blockchain_parameters` wrappers are unchanged apart from the struct. |
 
-The security-group, `set_kv_parameters_packed` and context-free rows fail at compile time rather than deploy,
+The security-group, `set_kv_parameters_packed` and context-free rows fail at compile time rather than at link time,
 because CDT no longer declares them; so does every other removed function except `abort` and `memcmp`, which libc
 still provides:
 

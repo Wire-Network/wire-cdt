@@ -73,13 +73,14 @@ check_no_removed() {
 echo "=== Host Import Tests ==="
 
 # --- the allow-list ---
-IMPORTS_FILE="${BUILD_DIR}/cdt.imports"
-check_no_removed "cdt.imports lists none of the removed host functions" < "$IMPORTS_FILE"
-if [ "$(sort "$IMPORTS_FILE")" = "$(printf '%s\n' "${HOST_FUNCTIONS[@]}" | sort)" ]; then
+# The names cdt.imports lists: the first word of each entry, comment lines skipped.
+IMPORT_NAMES="$(sed '/^[[:space:]]*#/d' "${BUILD_DIR}/cdt.imports" | awk 'NF { print $1 }' | sort)"
+check_no_removed "cdt.imports lists none of the removed host functions" <<< "$IMPORT_NAMES"
+if [ "$IMPORT_NAMES" = "$(printf '%s\n' "${HOST_FUNCTIONS[@]}" | sort)" ]; then
     pass "cdt.imports lists exactly the chain's ${#HOST_FUNCTIONS[@]} host functions"
 else
     fail "cdt.imports lists exactly the chain's host functions"
-    diff <(printf '%s\n' "${HOST_FUNCTIONS[@]}" | sort) <(sort "$IMPORTS_FILE") | sed 's/^/      /' || true
+    diff <(printf '%s\n' "${HOST_FUNCTIONS[@]}" | sort) <(echo "$IMPORT_NAMES") | sed 's/^/      /' || true
 fi
 
 WORK="$(mktemp -d)"
