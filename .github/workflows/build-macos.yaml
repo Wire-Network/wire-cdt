@@ -45,7 +45,7 @@ jobs:
           CCACHE_SHA256: 353a81ea8680d93387102cfde288ebed381a54272cfdc18224f241add6332b39
         run: |
           brew update
-          brew install ninja
+          brew install ninja llvm@23 lld@23
           curl --fail --location --retry 3 \
             "https://github.com/ccache/ccache/releases/download/v${CCACHE_VERSION}/ccache-${CCACHE_VERSION}-darwin.tar.gz" \
             --output "$RUNNER_TEMP/ccache.tar.gz"
@@ -114,13 +114,24 @@ jobs:
           export VCPKG_BINARY_SOURCES="clear;files,$PWD/.vcpkg-binary-cache,readwrite"
           cmake --version
           ccache --version
+          brew list --versions llvm@23 lld@23
+          llvm_prefix="$(brew --prefix llvm@23)"
+          lld_prefix="$(brew --prefix lld@23)"
+          export CC="$llvm_prefix/bin/clang"
+          export CXX="$llvm_prefix/bin/clang++"
           ./vcpkg/bootstrap-vcpkg.sh
 
           cmake -B build-macos-arm64 -S . -G Ninja \
+            -DCMAKE_C_COMPILER="$CC" \
+            -DCMAKE_CXX_COMPILER="$CXX" \
+            -DLLVM_DIR="$llvm_prefix/lib/cmake/llvm" \
+            -DClang_DIR="$llvm_prefix/lib/cmake/clang" \
+            -DCDT_LLD_BIN_DIR="$lld_prefix/bin" \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache \
             -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DCMAKE_TOOLCHAIN_FILE="$PWD/vcpkg/scripts/buildsystems/vcpkg.cmake" \
             -DCMAKE_BUILD_TYPE=Release \
+            -DCDT_REQUIRE_RELEASE_LLVM=${{ github.ref_type == 'tag' && 'ON' || 'OFF' }} \
             -DVCPKG_TARGET_TRIPLET=arm64-osx-release \
             -DVCPKG_HOST_TRIPLET=arm64-osx-release \
             -DVCPKG_OVERLAY_TRIPLETS="$PWD/.github/vcpkg-triplets"
@@ -170,7 +181,7 @@ jobs:
         run: |
           tools/packaging/tests/verify-scripts.sh
           # --no-service: the macOS tarball must carry no Linux service payload.
-          tools/packaging/tests/verify-tgz.sh --no-service build-macos-arm64/wire-cdt-*-macos-arm64.tar.gz
+          tools/packaging/tests/verify-tgz.sh --no-service --run build-macos-arm64/wire-cdt-*-macos-arm64.tar.gz
       - name: Upload package artifacts
         uses: actions/upload-artifact@v7
         with:

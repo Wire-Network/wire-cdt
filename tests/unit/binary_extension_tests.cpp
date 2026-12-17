@@ -14,6 +14,13 @@ using std::move;
 
 using sysio::binary_extension;
 
+struct destruction_counter {
+   unsigned& calls;
+
+   explicit destruction_counter(unsigned& calls) : calls(calls) {}
+   ~destruction_counter() { ++calls; }
+};
+
 // Definitions in `sysio.cdt/libraries/sysio/binary_extension.hpp`
 SYSIO_TEST_BEGIN(binary_extension_test)
    //// constexpr binary_extension()
@@ -63,15 +70,15 @@ SYSIO_TEST_BEGIN(binary_extension_test)
 
    // -------------------
    // ~binary_extension()
-   static const binary_extension<const char> be_destruct_char{'c'};
-   CHECK_EQUAL( be_destruct_char.has_value(), true )
-   be_destruct_char.~binary_extension();
-   CHECK_EQUAL( be_destruct_char.has_value(), false )
-
-   static const binary_extension<const char*> be_destruct_str{"abcd"};
-   CHECK_EQUAL( be_destruct_str.has_value(), true )
-   be_destruct_str.~binary_extension();
-   CHECK_EQUAL( be_destruct_str.has_value(), false )
+   unsigned destructor_calls = 0;
+   {
+      binary_extension<destruction_counter> engaged{in_place, destructor_calls};
+      binary_extension<destruction_counter> empty;
+      CHECK_EQUAL( engaged.has_value(), true )
+      CHECK_EQUAL( empty.has_value(), false )
+      CHECK_EQUAL( destructor_calls, 0 )
+   }
+   CHECK_EQUAL( destructor_calls, 1 )
 
    // ---------------------------------------
    // constexpr explicit operator bool()const

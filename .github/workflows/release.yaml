@@ -143,8 +143,7 @@ jobs:
     needs: validate-tag
     runs-on: ubuntu-latest
     # tag-release.yaml dispatches this workflow at the same moment it dispatches
-    # the platform builds, so this job waits out a full cold build (a cold
-    # LLVM-via-vcpkg build is hours, not minutes). Kept under the 6h
+    # the platform builds, so this job waits out a full cold build. Kept under the 6h
     # GitHub-hosted job ceiling.
     #
     # PHASE BUDGET (the resolver is not the only tenant of this timeout):

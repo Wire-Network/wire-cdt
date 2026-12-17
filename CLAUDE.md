@@ -108,14 +108,11 @@ Builds go under `build/` (`.gitignore` covers `[Bb]uild*/`). `CMakePresets.json`
 ### Prerequisites (one-time setup)
 
 ```bash
-# Ubuntu 24.04 x86_64 — see BUILD.md for the full package list
+# Ubuntu x86_64 — configure the LLVM 23 APT source in BUILD.md first
 sudo apt-get install -y build-essential ccache cmake curl git jq ninja-build \
     libcurl4-openssl-dev libedit-dev libffi-dev libgmp-dev libncurses-dev \
-    libssl-dev libtinfo-dev libxml2-dev libzstd-dev python3 python3-dev zlib1g-dev
-
-# LLVM 18 from apt.llvm.org (matches CI; keeps vcpkg binary-cache ABI keys aligned)
-sudo apt-get install -y clang-18 clang-tools-18 lld-18 libclang-18-dev \
-    libclang-common-18-dev libclang-cpp18 libclang-rt-18-dev llvm-18 llvm-18-dev
+    libssl-dev libtinfo-dev libxml2-dev libzstd-dev patchelf python3 python3-dev zlib1g-dev
+sudo apt-get install -y clang-23 lld-23 libclang-23-dev libclang-rt-23-dev llvm-23-dev
 
 # Submodules: cdt-musl, cdt-libcxx, berkeley-softfloat-3, vcpkg
 git submodule update --init --recursive
@@ -123,7 +120,8 @@ git submodule update --init --recursive
 ./vcpkg/bootstrap-vcpkg.sh
 ```
 
-macOS Apple Silicon is supported (Xcode CLT + Homebrew `cmake ninja ccache python`); use the `arm64-osx-release` triplets. See [BUILD.md](./BUILD.md).
+On Apple Silicon, install the Xcode Command Line Tools and Homebrew LLVM and LLD.
+Use the `arm64-osx-release` triplets. [macOS build instructions](./BUILD.md)
 
 ### Configure and Build (presets — preferred)
 
@@ -140,8 +138,8 @@ ctest --preset debug-cdt
 export PATH=$(echo "$PATH" | tr ':' '\n' | grep -v linuxbrew | tr '\n' ':' | sed 's/:$//')
 
 export BUILD_DIR=$PWD/build/debug
-export CC=/usr/bin/clang-18
-export CXX=/usr/bin/clang++-18
+export CC=/usr/bin/clang-23
+export CXX=/usr/bin/clang++-23
 export VCPKG_TARGET_TRIPLET=x64-linux-release
 export VCPKG_HOST_TRIPLET=x64-linux-release
 
@@ -158,7 +156,8 @@ export NUM_JOBS=$(echo $(($(nproc) - 2)))
 cmake --build $BUILD_DIR -- -j${NUM_JOBS}
 ```
 
-The first configure builds LLVM 18 through vcpkg and takes a long time; subsequent configures hit the binary cache.
+The first configure uses the system LLVM package and builds the remaining
+dependencies through vcpkg. Subsequent configures can reuse the binary cache.
 
 ### Build layout
 

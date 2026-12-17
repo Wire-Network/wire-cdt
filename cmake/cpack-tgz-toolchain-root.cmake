@@ -8,8 +8,8 @@
 # (`tar xzf ... -C /opt` => /opt/wire-cdt).
 #
 # Two files bake @CDT_ROOT_DIR@ absolutely and therefore need the swap:
-#   cdt-config.cmake        -- its first branch short-circuits discovery
-#   CDTWasmToolchain.cmake  -- every compiler path is baked, no discovery at all
+#   cdt-config.cmake        -- fallback package root
+#   CDTWasmToolchain.cmake  -- fallback toolchain root
 # CDTMacros.cmake is NOT swapped: it resolves everything through the RUNTIME
 # ${CDT_ROOT} that cdt-config produces, so one copy serves every generator.
 #
