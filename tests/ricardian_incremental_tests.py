@@ -1,4 +1,4 @@
-"""Test Ricardian ABI rebuilds for cross-directory edits (WIRE-451) and source-adjacent files (WIRE-453)."""
+"""Test Ricardian ABI inputs: rebuilds after edits across directories, source-adjacent files and search order."""
 
 import json
 import shutil
@@ -27,17 +27,33 @@ def assert_clauses(abi, expected):
         raise AssertionError(f"Expected Ricardian clauses {expected}, got {ids}")
 
 
+CONTRACT_HEADING = '<h1 class="contract">hi</h1>\n\n'
+CLAUSE_HEADING = '<h1 class="clause">Disclaimer</h1>\n\n'
+
+
+def copy_source_contract(repo, source):
+    """Copy the hello contract into `source` with the add_contract project that builds it there."""
+    shutil.copytree(repo / "tests/ricardian_source", source)
+    shutil.copyfile(repo / "examples/hello/src/hello.cpp", source / "hello.cpp")
+    shutil.copyfile(repo / "examples/hello/include/hello.hpp", source / "hello.hpp")
+
+
+def add_explicit_directory(source, contract):
+    """Register `source`/ricardian with target_ricardian_directory, holding only a contracts file."""
+    explicit = source / "ricardian"
+    explicit.mkdir()
+    (explicit / "hello.contracts.md").write_text(CONTRACT_HEADING + contract)
+    with (source / "CMakeLists.txt").open("a") as cmake:
+        cmake.write('target_ricardian_directory(hello "${CMAKE_CURRENT_SOURCE_DIR}/ricardian")\n')
+
+
 def check_source_ricardian_files(root, cdt, repo, include):
     """Build with both files beside hello.cpp, then change one input per rebuild."""
     source = root / "source,with,commas"
     build = root / "source-build"
-    shutil.copytree(repo / "tests/ricardian_source", source)
-    shutil.copyfile(repo / "examples/hello/src/hello.cpp", source / "hello.cpp")
-    shutil.copyfile(repo / "examples/hello/include/hello.hpp", source / "hello.hpp")
+    copy_source_contract(repo, source)
     contracts = source / "hello.contracts.md"
     clauses = source / "hello.clauses.md"
-    contract_heading = '<h1 class="contract">hi</h1>\n\n'
-    clause_heading = '<h1 class="clause">Disclaimer</h1>\n\n'
 
     def assert_ricardian_abi(contract, clause):
         """Check both texts so an edit cannot silently drop the other file."""
@@ -49,28 +65,37 @@ def check_source_ricardian_files(root, cdt, repo, include):
         if abi["ricardian_clauses"] != expected:
             raise AssertionError(f"Expected clauses {expected}, got {abi['ricardian_clauses']}")
 
-    contracts.write_text(contract_heading + "Original contract")
-    clauses.write_text(clause_heading + "Original clause")
+    contracts.write_text(CONTRACT_HEADING + "Original contract")
+    clauses.write_text(CLAUSE_HEADING + "Original clause")
     configure(source, build, cdt, include)
     assert_ricardian_abi("Original contract", "Original clause")
-    contracts.write_text(contract_heading + "Updated contract")
+    contracts.write_text(CONTRACT_HEADING + "Updated contract")
     assert_ricardian_abi("Updated contract", "Original clause")
-    clauses.write_text(clause_heading + "Updated clause")
+    clauses.write_text(CLAUSE_HEADING + "Updated clause")
     assert_ricardian_abi("Updated contract", "Updated clause")
 
     # A caller can override one source-adjacent file and keep the other as a fallback.
-    explicit = source / "ricardian"
-    explicit.mkdir()
-    (explicit / contracts.name).write_text(contract_heading + "Explicit contract")
-    with (source / "CMakeLists.txt").open("a") as cmake:
-        cmake.write('target_ricardian_directory(hello "${CMAKE_CURRENT_SOURCE_DIR}/ricardian")\n')
+    add_explicit_directory(source, "Explicit contract")
     assert_ricardian_abi("Explicit contract", "Updated clause")
+
+
+def check_explicit_directory_precedes_working_directory(root, cdt, repo, include):
+    """In an in-source build the compiler runs beside the contract, yet an explicit directory still wins."""
+    source = root / "in-source"
+    copy_source_contract(repo, source)
+    (source / "hello.contracts.md").write_text(CONTRACT_HEADING + "Working directory contract")
+    add_explicit_directory(source, "Explicit contract")
+    configure(source, source, cdt, include)
+    actions = {action["name"]: action["ricardian_contract"] for action in json.loads(build_abi(source))["actions"]}
+    if actions["hi"] != "Explicit contract":
+        raise AssertionError(f"Expected the explicit directory's hi contract, got {actions['hi']!r}")
 
 
 def main(cdt, repo, include):
     with tempfile.TemporaryDirectory() as work:
         root = Path(work)
         check_source_ricardian_files(root, cdt, repo, include)
+        check_explicit_directory_precedes_working_directory(root, cdt, repo, include)
         hello = root / "hello"
         shutil.copytree(repo / "examples/hello", hello)
         clauses = hello / "ricardian/hello.clauses.md"
