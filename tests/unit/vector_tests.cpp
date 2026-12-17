@@ -57,6 +57,37 @@ namespace {
          }
       }
    }
+
+   /// Checks the fills on both sides of the count from which libc++ uses memset: vector(n), and resize(n) that adds
+   /// one fewer, as many, and one more elements than that count, with and without spare capacity.
+   template <typename T>
+   void check_zero_fill_threshold( const T zero, const T dirty ) {
+      constexpr std::size_t memset_min = std::__zero_fill_memset_min_count;
+      constexpr std::size_t capacity   = 64;
+      static_assert( memset_min >= 1 && memset_min + 4 <= capacity );
+      for ( const std::size_t from : { 0, 3 } ) {
+         for ( const std::size_t added : { memset_min - 1, memset_min, memset_min + 1 } ) {
+            for ( const bool spare : { false, true } ) {
+               std::vector<T> grown;
+               if ( spare )
+                  grown.assign( capacity, dirty );
+               grown.assign( from, dirty );
+               grown.resize( from + added );
+               CHECK_EQUAL( grown.size(), from + added )
+               bool matches = true;
+               for ( std::size_t i = 0; i < grown.size(); ++i )
+                  matches = matches && grown[i] == ( i < from ? dirty : zero );
+               CHECK_EQUAL( matches, true )
+            }
+            const std::vector<T> sized( added );
+            CHECK_EQUAL( sized.size(), added )
+            bool matches = true;
+            for ( const T& element : sized )
+               matches = matches && element == zero;
+            CHECK_EQUAL( matches, true )
+         }
+      }
+   }
 }
 
 // Definitions in `libraries/libc++/cdt-libcxx/include/vector` and `__split_buffer`
@@ -69,6 +100,16 @@ SYSIO_TEST_BEGIN(zero_fill_test)
    check_zero_fill<float>( 0.0f, -2.0f );
    check_zero_fill<double>( 0.0, 1.5 );
    check_zero_fill<color>( color::none, color::red );
+SYSIO_TEST_END
+
+SYSIO_TEST_BEGIN(zero_fill_threshold_test)
+   check_zero_fill_threshold<char>( 0, 'x' );
+   check_zero_fill_threshold<unsigned char>( 0, 0xff );
+   check_zero_fill_threshold<uint16_t>( 0, 0xffff );
+   check_zero_fill_threshold<int32_t>( 0, -1 );
+   check_zero_fill_threshold<uint64_t>( 0, ~uint64_t{ 0 } );
+   check_zero_fill_threshold<float>( 0.0f, -2.0f );
+   check_zero_fill_threshold<double>( 0.0, 1.5 );
 SYSIO_TEST_END
 
 SYSIO_TEST_BEGIN(default_member_value_test)
@@ -114,6 +155,7 @@ int main(int argc, char* argv[]) {
    silence_output(!verbose);
 
    SYSIO_TEST(zero_fill_test)
+   SYSIO_TEST(zero_fill_threshold_test)
    SYSIO_TEST(default_member_value_test)
    SYSIO_TEST(const_element_test)
    SYSIO_TEST(bool_test)
