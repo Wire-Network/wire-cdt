@@ -653,22 +653,18 @@ static void gen_actions(const std::string& input) {
          abigen_opts += ",";
       abigen_opts += "suppress_ricardian_warnings";
    }
-   if (resource_dirs.size()) {
-      for (const auto& r : resource_dirs) {
-         if (abigen_opts.size())
-            abigen_opts += ",";
-         abigen_opts += "R=" + r;
-      }
-   }
-
    if (is_wasm) {
       abigen_opts += ",is_wasm=true";
    }
 
-   local_args.push_back("-Xclang");
-   local_args.push_back("-plugin-arg-sysio_abigen");
-   local_args.push_back("-Xclang");
-   local_args.push_back(abigen_opts);
+   auto add_abigen_arg = [&local_args](const std::string& arg) {
+      local_args.insert(local_args.end(), {"-Xclang", "-plugin-arg-sysio_abigen", "-Xclang", arg});
+   };
+   add_abigen_arg(abigen_opts);
+   // Resource paths can contain the delimiters used in the first plugin argument.
+   for (const auto& dir : resource_dirs) {
+      add_abigen_arg("R=" + dir);
+   }
    local_args.push_back("-c");
    local_args.push_back(input);
 

@@ -164,17 +164,15 @@ struct generation_utils {
    inline void set_contract_name( const std::string& cn ) { contract_name = cn; }
    inline const std::string& get_contract_name()const { return contract_name; }
    static inline std::string get_parsed_contract_name() { return parsed_contract_name; }
+   /// Search `rd` in order for Ricardian files, then the working directory. A directory that does not exist is skipped.
    inline void set_resource_dirs( const std::vector<std::string>& rd ) {
-      llvm::SmallString<128> cwd;
-      auto has_real_path = llvm::sys::fs::real_path("./", cwd, true);
-      if (!has_real_path)
-         resource_dirs.push_back(cwd.str().str());
-      for ( auto res : rd ) {
+      resource_dirs.clear();
+      for ( const std::string& res : rd ) {
          llvm::SmallString<128> rp;
-         auto has_real_path = llvm::sys::fs::real_path(res, rp, true);
-         if (!has_real_path)
+         if (!llvm::sys::fs::real_path(res, rp, true))
             resource_dirs.push_back(rp.str().str());
       }
+      resource_dirs.push_back("./");
    }
 
    // --- Ricardian helpers (using clang_wrapper) ---
