@@ -66,8 +66,7 @@ class [[sysio::contract]] array_tests : public contract {
       }
    }
 
-   // test parameter  using std::array
-   // not supported so far
+   // test parameter using std::array
    [[sysio::action]]
    void testpa(std::array<int,4> input){
       std::array<int,4> arr = input;
@@ -77,7 +76,7 @@ class [[sysio::contract]] array_tests : public contract {
       sysio::cout << "\n";
    }
 
-   // test return using std::array, not supported so far
+   // test parameter and return value using std::array
    [[sysio::action]]
    // clio -v push action sysio testre '[[1,2,3,4]]' -p sysio@active
    std::array<int,4> testre(std::array<int,4> input){

@@ -1,0 +1,28 @@
+{
+   "tests": [
+      {
+         "name": "plain declaration with another result type",
+         "compile_flags": ["-DPLAIN_DECLARATION"],
+         "expected": {
+            "stderr": [
+               "imports env.kv_erase as (func (param i32 i32 i32) (result i64)), but the chain host function is (func (param i32 i32 i32) (result i32))",
+               "listed in .*cdt.imports, with the types listed there"
+            ]
+         }
+      },
+      {
+         "name": "import attribute with another parameter type",
+         "compile_flags": ["-DIMPORT_ATTRIBUTE"],
+         "expected": {
+            "stderr": "imports env.require_auth as (func (param i32)), but the chain host function is (func (param i64))"
+         }
+      },
+      {
+         "name": "C++11 import attribute without the result",
+         "compile_flags": ["-DCXX11_IMPORT_ATTRIBUTE"],
+         "expected": {
+            "stderr": "imports env.current_time as (func), but the chain host function is (func (result i64))"
+         }
+      }
+   ]
+}

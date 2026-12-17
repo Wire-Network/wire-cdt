@@ -37,17 +37,25 @@ add_sysio_test_executable( integration_tests ${INT_TESTS} )
 
 target_link_libraries( integration_tests ${GMP_LIBRARY} )
 
+# The suites run on every WASM runtime the wire-sysio build enables, except native-module, which runs native
+# contract builds these tests do not produce.
+set(INTEGRATION_TEST_RUNTIMES ${SYSIO_WASM_RUNTIMES})
+list(REMOVE_ITEM INTEGRATION_TEST_RUNTIMES native-module)
+if(NOT INTEGRATION_TEST_RUNTIMES)
+   message(FATAL_ERROR "wire-sysio ${SYSIO_VERSION} enables no WASM runtime the integration tests can run on")
+endif()
+message(STATUS "Integration test runtimes: ${INTEGRATION_TEST_RUNTIMES}")
+
 foreach(TEST_SUITE ${INT_TESTS}) # create an independent target for each test suite
   execute_process(COMMAND bash -c "grep -E 'BOOST_AUTO_TEST_SUITE\\s*[(]' ${TEST_SUITE} | grep -vE '//.*BOOST_AUTO_TEST_SUITE\\s*[(]' | cut -d ')' -f 1 | cut -d '(' -f 2" OUTPUT_VARIABLE SUITE_NAME OUTPUT_STRIP_TRAILING_WHITESPACE) # get the test suite name from the *.cpp file
   if (NOT "" STREQUAL "${SUITE_NAME}") # ignore empty lines
     execute_process(COMMAND bash -c "echo ${SUITE_NAME} | sed -e 's/s$//' | sed -e 's/_test$//'" OUTPUT_VARIABLE TRIMMED_SUITE_NAME OUTPUT_STRIP_TRAILING_WHITESPACE) # trim "_test" or "_tests" from the end of ${SUITE_NAME}
-    # to run unit_test with all log from blockchain displayed, put "--verbose" after "--", i.e. "unit_test -- --verbose"
-    add_test(NAME ${TRIMMED_SUITE_NAME}_integration_test COMMAND integration_tests --run_test=${SUITE_NAME} --report_level=detailed --color_output)
-    # build list of tests to run during coverage testing
-    if(ctest_tests)
-        string(APPEND ctest_tests "|")
-    endif()
-    string(APPEND ctest_tests ${TRIMMED_SUITE_NAME}_integration_test)
+    # One entry per suite per runtime, <suite>_integration_test_<runtime>, labeled with the runtime.
+    # To see the blockchain log, put "--verbose" after "--", i.e. "integration_tests -- --sys-vm --verbose".
+    foreach(RUNTIME ${INTEGRATION_TEST_RUNTIMES})
+      set(TEST_NAME ${TRIMMED_SUITE_NAME}_integration_test_${RUNTIME})
+      add_test(NAME ${TEST_NAME} COMMAND integration_tests --run_test=${SUITE_NAME} --report_level=detailed --color_output -- --${RUNTIME})
+      set_tests_properties(${TEST_NAME} PROPERTIES LABELS "integration_tests;${RUNTIME}")
+    endforeach()
   endif()
 endforeach(TEST_SUITE)
-set(ctest_tests "'${ctest_tests}' -j8") # surround test list string in apostrophies
