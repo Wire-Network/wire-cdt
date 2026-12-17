@@ -50,6 +50,7 @@ file(REMOVE_RECURSE "${STAGE_BINARY_DIR}/include/libc")
 file(REMOVE_RECURSE "${STAGE_BINARY_DIR}/include/libcxx")
 file(REMOVE_RECURSE "${STAGE_BINARY_DIR}/include/boost/preprocessor")
 file(REMOVE_RECURSE "${STAGE_BINARY_DIR}/include/bluegrass")
+file(REMOVE_RECURSE "${STAGE_BINARY_DIR}/include/fmt")  # where older builds staged the vendored fmt
 
 # sysiolib -> include/sysiolib
 file(COPY "${STAGE_SOURCE_DIR}/sysiolib"
@@ -75,10 +76,10 @@ if(NOT STAGE_NATIVE)
 endif()
 
 if(STAGE_NATIVE)
-   # native -> include/sysio/native
+   # native -> include/sysio/native, without the fmt code that only the native library includes
    file(COPY "${STAGE_SOURCE_DIR}/native"
         DESTINATION "${STAGE_BINARY_DIR}/include/sysio"
-        ${header_patterns} PATTERN "softfloat" EXCLUDE)
+        ${header_patterns} PATTERN "softfloat" EXCLUDE PATTERN "fmt" EXCLUDE)
 
    # native/native -> include/sysiolib/native (inside the tree pruned above)
    file(COPY "${STAGE_SOURCE_DIR}/native/native"
@@ -97,3 +98,7 @@ file(COPY "${STAGE_SOURCE_DIR}/boost/include/boost/preprocessor"
      DESTINATION "${STAGE_BINARY_DIR}/include/boost")
 file(COPY "${STAGE_SOURCE_DIR}/meta_refl/include/bluegrass"
      DESTINATION "${STAGE_BINARY_DIR}/include")
+# fmt's base.h is vendored beside sysio/print.hpp (sysiolib/core/sysio/fmt/README.md) and staged with the sysiolib
+# headers above. Its license ships with it.
+file(COPY "${STAGE_SOURCE_DIR}/sysiolib/core/sysio/fmt/LICENSE"
+     DESTINATION "${STAGE_BINARY_DIR}/include/sysiolib/core/sysio/fmt")

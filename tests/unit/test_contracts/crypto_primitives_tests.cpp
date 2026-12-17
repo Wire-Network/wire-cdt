@@ -8,9 +8,10 @@ class [[sysio::contract]] crypto_primitives_tests : public contract{
    public:
       using contract::contract;
 
+      /// check takes a bool predicate: a non-zero bitwise result passes, zero fails with the message.
       [[sysio::action]]
       void asserttest(uint32_t flags) {
-         sysio::internal_use_do_not_use::sysio_assert(flags & 4, "flag not set");
+         sysio::check(flags & 4, "flag not set");
       }
 
       [[sysio::action]]
@@ -157,11 +158,10 @@ class [[sysio::contract]] crypto_primitives_tests : public contract{
       }
 
       [[sysio::action]]
-      void blake2ftest(uint32_t rounds, const std::vector<char>& state, const std::vector<char>& msg, const std::vector<char>& t0_offset, const std::vector<char>& t1_offset, bool final, int32_t expected_rc, const std::vector<char>& expected_result) {
+      void blake2ftest(uint32_t rounds, const std::vector<char>& state, const std::vector<char>& msg, const std::vector<char>& t0_offset, const std::vector<char>& t1_offset, bool final, const std::vector<char>& expected_result) {
          std::vector<char> result(sysio::blake2f_result_size);
 
-         auto rc = sysio::blake2_f(rounds, state, msg, t0_offset, t1_offset, final, result);
-         sysio::check(rc == expected_rc, "return code does not match");
+         sysio::blake2_f(rounds, state, msg, t0_offset, t1_offset, final, result);
 
          std::vector<char> actual_result(result.data(), result.data() + result.size());
          sysio::check(actual_result == expected_result, "Result does not match");

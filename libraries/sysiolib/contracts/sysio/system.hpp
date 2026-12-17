@@ -14,12 +14,8 @@ namespace sysio {
       __attribute__((sysio_wasm_import, noreturn))
       void sysio_exit( int32_t code );
 
-      struct  __attribute__((aligned (16))) capi_checksum256 {
-         uint8_t hash[32];
-      };
-
       __attribute__((sysio_wasm_import))
-      bool is_feature_activated( const capi_checksum256* feature_digest );
+      bool is_feature_activated( const char* feature_digest, uint32_t feature_digest_len );
 
       __attribute__((sysio_wasm_import))
       uint64_t get_sender();
@@ -98,10 +94,9 @@ namespace sysio {
     * @return true if the specified protocol feature has been activated, false otherwise
     */
    inline bool is_feature_activated( const checksum256& feature_digest ) {
-      auto feature_digest_data = feature_digest.extract_as_byte_array();
-      return internal_use_do_not_use::is_feature_activated(
-         reinterpret_cast<const internal_use_do_not_use::capi_checksum256*>( feature_digest_data.data() )
-      );
+      const auto feature_digest_data = feature_digest.extract_as_byte_array();
+      return internal_use_do_not_use::is_feature_activated( reinterpret_cast<const char*>( feature_digest_data.data() ),
+                                                            feature_digest_data.size() );
    }
 
    /**

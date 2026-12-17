@@ -16,41 +16,33 @@ extern "C" {
  */
 
 /**
- *  Aborts processing of this action and unwinds all pending changes if the test condition is true
+ *  Aborts processing of this action and unwinds all pending changes. The call never returns.
  *
- *  @param test - false to abort, true to ignore. It is a bool, so a non-zero value such as `flags & 8` converts to true.
+ *  The chain keeps the first 1024 bytes of the message.
  *
  *  Example:
  *
  *  @code
- *  sysio_assert(1 == 2, "One is not equal to two.");
- *  sysio_assert(1 == 1, "One is not equal to one.");
+ *  static const char msg[] = "One is not equal to two.";
+ *  if (1 != 2) sysio_assert_message(msg, sizeof(msg) - 1);
  *  @endcode
  *
- *  @param msg - a null terminated string explaining the reason for failure
+ *  @param msg - a pointer to the start of the string explaining the reason for failure
+ *  @param msg_len - length of the string, in bytes
  */
-__attribute__((sysio_wasm_import))
-void  sysio_assert( bool test, const char* msg );
+__attribute__((sysio_wasm_import, noreturn))
+void  sysio_assert_message( const char* msg, uint32_t msg_len );
 
 /**
- *  Aborts processing of this action and unwinds all pending changes if the test condition is true
- *
- *  @param test - false to abort, true to ignore. It is a bool, so a non-zero value such as `flags & 8` converts to true.
- *  @param msg - a pointer to the start of string explaining the reason for failure
- *  @param msg_len - length of the string
- */
-__attribute__((sysio_wasm_import))
-void  sysio_assert_message( bool test, const char* msg, uint32_t msg_len );
-
-/**
- *  Aborts processing of this action and unwinds all pending changes if the test condition is true
+ *  Aborts processing of this action and unwinds all pending changes, reporting an error code. The call never
+ *  returns.
  *
  *  @brief Aborts processing of this action and unwinds all pending changes
- *  @param test - false to abort, true to ignore. It is a bool, so a non-zero value such as `flags & 8` converts to true.
- *  @param code - the error code
+ *  @param code - the error code. A code in the chain's reserved range (at or above `generic_system_error`) aborts
+ *  with a restricted-error-code failure instead of carrying the code.
  */
-__attribute__((sysio_wasm_import))
-void  sysio_assert_code( bool test, uint64_t code );
+__attribute__((sysio_wasm_import, noreturn))
+void  sysio_assert_code( uint64_t code );
 
  /**
  *  This method will abort execution of wasm without failing the contract. This is used to bypass all cleanup / destructors that would normally be called.
@@ -84,11 +76,12 @@ uint32_t  get_block_num( void );
 /**
  * Check if specified protocol feature has been activated
  *
- * @param feature_digest - digest of the protocol feature
+ * @param feature_digest - the 32-byte digest of the protocol feature
+ * @param feature_digest_len - size of `feature_digest`; any value other than 32 fails the action
  * @return true if the specified protocol feature has been activated, false otherwise
  */
 __attribute__((sysio_wasm_import))
-bool is_feature_activated( const struct capi_checksum256* feature_digest );
+bool is_feature_activated( const char* feature_digest, uint32_t feature_digest_len );
 
 /**
  * Return name of account that sent current inline action

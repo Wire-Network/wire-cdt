@@ -17,6 +17,7 @@ extern "C" void apply(uint64_t signature, uint64_t key, uint64_t message) {
    const auto* sig = reinterpret_cast<const char*>(static_cast<uint32_t>(signature));
    const auto* pub = reinterpret_cast<const char*>(static_cast<uint32_t>(key));
    const auto* msg = reinterpret_cast<const char*>(static_cast<uint32_t>(message));
-   ed25519_verify({sig, signature_size}, {pub, key_size}, {msg, message_size});
-   ed25519_verify(sig, signature_size, pub, key_size, msg, message_size);
+   // Both take the message first, then the signature and the key, as the host does.
+   ed25519_verify({msg, message_size}, {sig, signature_size}, {pub, key_size});
+   ed25519_verify(msg, message_size, sig, signature_size, pub, key_size);
 }

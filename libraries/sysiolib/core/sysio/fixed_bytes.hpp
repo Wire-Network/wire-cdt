@@ -4,6 +4,7 @@
  */
 #pragma once
 #include "datastream.hpp"
+#include "print.hpp"
 
 #include <array>
 #include <algorithm>
@@ -244,13 +245,10 @@ namespace sysio {
          }
 
          /**
-          * Prints fixed_bytes as a hexidecimal string
-          *
-          * @param val to be printed
+          * Prints fixed_bytes as a lowercase hexadecimal string, all of it, in as many `print_fmt` calls as it needs
           */
          inline void print()const {
-            auto arr = extract_as_byte_array();
-            printhex(static_cast<const void*>(arr.data()), arr.size());
+            sysio::print( *this );
          }
 
          /// @cond OPERATORS
@@ -362,7 +360,7 @@ namespace sysio {
     *  @tparam DataStream - Type of datastream buffer
     *  @return DataStream& - Reference to the datastream
     */
-   template<typename DataStream, size_t Size>
+   template<typename DataStream, size_t Size> requires ( !is_console_stream_v<DataStream> )
    inline DataStream& operator<<(DataStream& ds, const fixed_bytes<Size>& d) {
       auto arr = d.extract_as_byte_array();
       ds.write( (const char*)arr.data(), arr.size() );
@@ -387,4 +385,23 @@ namespace sysio {
    }
 
    /// @endcond
+
+   /// A `fixed_bytes` (a checksum) is a `print_fmt` argument: its bytes, which the host prints as lowercase hex.
+   template <size_t Size>
+   struct print_arg_traits<fixed_bytes<Size>> {
+      static constexpr print_arg_tag tag        = print_arg_tag::bytes;
+      static constexpr uint32_t      fixed_size = static_cast<uint32_t>( print_detail::counted_size( Size ) );
+      static char* pack( char* out, const fixed_bytes<Size>& value ) {
+         const std::array<uint8_t, Size> bytes = value.extract_as_byte_array();
+         return print_detail::put_counted( out, bytes.data(), Size );
+      }
+      /// The bytes `print` of one `fixed_bytes` prints whole.
+      static std::array<uint8_t, Size> as_bytes( const fixed_bytes<Size>& value ) {
+         return value.extract_as_byte_array();
+      }
+   };
 }
+
+/// fmt's compile-time check for a `sysio::fixed_bytes`: the host prints it as a lowercase-hex string.
+template <size_t Size>
+struct sysio_fmt::formatter<sysio::fixed_bytes<Size>> : sysio::print_string_formatter {};

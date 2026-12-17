@@ -17,7 +17,7 @@ public:
    /// Ordinary verification failure is an observable return code, not an action failure.
    [[sysio::action]]
    void verify(const ed25519_input& entry, int32_t expected) {
-      sysio::check(sysio::ed25519_verify(entry.signature, entry.public_key, entry.message) == expected,
+      sysio::check(sysio::ed25519_verify(entry.message, entry.signature, entry.public_key) == expected,
                     "unexpected Ed25519 verification result");
    }
 
@@ -27,7 +27,7 @@ public:
       std::vector<sysio::ed25519_signature_view> views;
       views.reserve(entries.size());
       for (const auto& entry : entries)
-         views.push_back({entry.signature, entry.public_key, entry.message});
+         views.push_back({entry.message, entry.signature, entry.public_key});
       sysio::check(sysio::ed25519_verify_batch(views) == expected,
                     "unexpected Ed25519 batch result");
    }

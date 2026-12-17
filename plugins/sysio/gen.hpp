@@ -964,10 +964,8 @@ struct generation_utils {
       {
          "set_resource_limits",
          "set_wasm_parameters_packed",
-         "set_resource_limit",
+         "preactivate_feature",
          "set_proposed_producers",
-         "set_proposed_producers_ex",
-         "set_blockchain_parameters_packed",
          "set_parameters_packed",
          "set_privileged",
          "kv_set",
@@ -978,8 +976,14 @@ struct generation_utils {
          "send_inline",
          "set_finalizers"
       };
+      // libsysio functions that make a write host call: their bodies are not in the contract, so the check cannot see it.
+      static const std::set<std::string> write_library_funcs =
+      {
+         "sysio::set_blockchain_parameters"
+      };
 
-      return write_host_funcs.count(func_decl->getNameInfo().getAsString()) >= 1;
+      return write_host_funcs.count(func_decl->getNameInfo().getAsString()) >= 1 ||
+             write_library_funcs.count(func_decl->getQualifiedNameAsString()) >= 1;
    }
 
    inline bool is_inline_action_func( const std::string& t ) {

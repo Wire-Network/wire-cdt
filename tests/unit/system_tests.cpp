@@ -3,6 +3,7 @@
  *  @copyright defined in sysio.cdt/LICENSE.txt
  */
 
+#include <cstdlib>
 #include <string>
 #include <type_traits>
 
@@ -44,14 +45,29 @@ SYSIO_TEST_BEGIN(system_test)
    CHECK_ASSERT("18446744073709551615", []() { check(false, -1ULL);} );
 
    // -----------------------------------------------------------
-   // The flags are bool, so a non-zero bitwise result arrives as 1
-   using namespace sysio::internal_use_do_not_use;
-   static_assert( std::is_same_v<decltype(&sysio_assert), void (*)(bool, const char*)> );
-   static_assert( std::is_same_v<decltype(&sysio_assert_message), void (*)(bool, const char*, uint32_t)> );
-   static_assert( std::is_same_v<decltype(&sysio_assert_code), void (*)(bool, uint64_t)> );
+   // The predicate is a bool, so a non-zero bitwise result passes
    volatile uint32_t flags = 12;
-   sysio_assert( flags & 4, "flag not set" );
-   CHECK_ASSERT( "flag not set", [&]() { sysio_assert( flags & 2, "flag not set" ); } );
+   check( flags & 4, "flag not set" );
+   CHECK_ASSERT( "flag not set", [&]() { check( flags & 2, "flag not set" ); } );
+
+   // ------------------------------------------------------------------------
+   // check(true, ...) never reads the message; a null message is an empty one
+   check( true, static_cast<const char*>( nullptr ) );
+   CHECK_ASSERT( "", []() { check( false, static_cast<const char*>( nullptr ) ); } );
+
+   // ----------------------------------------------------------------------
+   // The host functions take no predicate: they abort unconditionally
+   using namespace sysio::internal_use_do_not_use;
+   typedef void ( *assert_message_fn )( const char*, uint32_t ) __attribute__((noreturn));
+   typedef void ( *assert_code_fn )( uint64_t ) __attribute__((noreturn));
+   static_assert( std::is_same_v<decltype(&sysio_assert_message), assert_message_fn> );
+   static_assert( std::is_same_v<decltype(&sysio_assert_code), assert_code_fn> );
+   CHECK_ASSERT( "unconditional", []() { sysio_assert_message( "unconditional", 13 ); } );
+   CHECK_ASSERT( "42", []() { sysio_assert_code( 42 ); } );
+
+   // -----------------------------------------------------------------
+   // libc's abort() fails the action with the CDT's message
+   CHECK_ASSERT( "abort() called", []() { std::abort(); } );
 SYSIO_TEST_END
 
 int main(int argc, char* argv[]) {

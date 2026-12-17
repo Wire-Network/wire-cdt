@@ -2,19 +2,19 @@
 
 [[sysio::action]]
 void hello::hi( name nm ) {
-   print_f("Name : %\n", nm);
+   print_fmt("Name : {}\n", nm);
 }
 
 [[sysio::action]]
 void hello::check( name nm ) {
-   print_f("Name : %\n", nm);
+   print_fmt("Name : {}\n", nm);
    sysio::check(nm == "hello"_n, "check name not equal to `hello`");
 }
 
 // Checks the input param `nm` and returns serialized std::pair<int, std::string> instance.
 [[sysio::action]]
 std::pair<int, std::string> hello::checkwithrv( name nm ) {
-   print_f("Name : %\n", nm);
+   print_fmt("Name : {}\n", nm);
 
    std::pair<int, std::string> results = {0, "NOP"};
    if (nm == "hello"_n) {

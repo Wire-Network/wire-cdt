@@ -49,7 +49,7 @@ namespace {
    }
 
    // Unsigned 128-bit long division: u / v -> (q, r). Caller is responsible
-   // for ensuring v != 0 (reported via sysio_assert at the public entry).
+   // for ensuring v != 0 (reported via check_divisor at the public entry).
    // 128 iterations of shift-and-subtract. Slow but obviously correct, no
    // dependency on multi-word builtins.
    inline void udivmod128(uint64_t u_lo, uint64_t u_hi,
@@ -124,7 +124,22 @@ namespace {
 }
 
 extern "C" {
-void sysio_assert(bool, const char*);
+/// The host abort (sysio_assert_message intrinsic); never returns.
+__attribute__((noreturn)) void sysio_assert_message(const char*, uint32_t);
+}
+
+namespace {
+   /// The message a 128-bit division by zero fails the action with.
+   constexpr char divide_by_zero_message[] = "divide by zero";
+
+   /// Fails the action when the 128-bit divisor (lo, hi) is zero.
+   inline void check_divisor(uint64_t lo, uint64_t hi) {
+      if (lo == 0 && hi == 0)
+         sysio_assert_message(divide_by_zero_message, sizeof(divide_by_zero_message) - 1);
+   }
+}
+
+extern "C" {
 
 // Left shift -- arithmetic and logical share the bit pattern.
 void __ashlti3(__int128& ret, uint64_t lo, uint64_t hi, uint32_t shift) {
@@ -205,7 +220,7 @@ void __multi3(__int128& ret, uint64_t la, uint64_t ha, uint64_t lb, uint64_t hb)
 
 // Unsigned 128-bit division.
 void __udivti3(unsigned __int128& ret, uint64_t la, uint64_t ha, uint64_t lb, uint64_t hb) {
-   sysio_assert(lb != 0 || hb != 0, "divide by zero");
+   check_divisor(lb, hb);
    uint64_t q_lo, q_hi, r_lo, r_hi;
    udivmod128(la, ha, lb, hb, &q_lo, &q_hi, &r_lo, &r_hi);
    store128(&ret, q_lo, q_hi);
@@ -213,7 +228,7 @@ void __udivti3(unsigned __int128& ret, uint64_t la, uint64_t ha, uint64_t lb, ui
 
 // Unsigned 128-bit modulo.
 void __umodti3(unsigned __int128& ret, uint64_t la, uint64_t ha, uint64_t lb, uint64_t hb) {
-   sysio_assert(lb != 0 || hb != 0, "divide by zero");
+   check_divisor(lb, hb);
    uint64_t q_lo, q_hi, r_lo, r_hi;
    udivmod128(la, ha, lb, hb, &q_lo, &q_hi, &r_lo, &r_hi);
    store128(&ret, r_lo, r_hi);
@@ -225,7 +240,7 @@ void __umodti3(unsigned __int128& ret, uint64_t la, uint64_t ha, uint64_t lb, ui
 //   3. Take absolute values in the unsigned domain (avoiding signed-overflow UB
 //      in the negation step), divide via udivmod128, then re-apply sign.
 void __divti3(__int128& ret, uint64_t la, uint64_t ha, uint64_t lb, uint64_t hb) {
-   sysio_assert(lb != 0 || hb != 0, "divide by zero");
+   check_divisor(lb, hb);
 
    // INT128_MIN: lo=0, hi=0x8000000000000000. -1: lo=hi=0xFFFF...F.
    if (la == 0 && ha == 0x8000000000000000ULL &&
@@ -251,7 +266,7 @@ void __divti3(__int128& ret, uint64_t la, uint64_t ha, uint64_t lb, uint64_t hb)
 
 // Signed 128-bit modulo. Sign of the result follows the dividend.
 void __modti3(__int128& ret, uint64_t la, uint64_t ha, uint64_t lb, uint64_t hb) {
-   sysio_assert(lb != 0 || hb != 0, "divide by zero");
+   check_divisor(lb, hb);
 
    // INT128_MIN % -1 -- mathematical result is 0; pin the value here to avoid
    // any UB path inside the udivmod128 negation step.

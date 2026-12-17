@@ -1,5 +1,6 @@
 #pragma once
 
+#include "check.hpp"
 #include "crypto.hpp"
 
 #include "fixed_bytes.hpp"
@@ -192,13 +193,13 @@ namespace sysio {
             int32_t bls_g2_add(const char* op1, uint32_t op1_len, const char* op2, uint32_t op2_len, char* res, uint32_t res_len);
 
             __attribute__((sysio_wasm_import))
-            int32_t bls_g1_weighted_sum(const char* points, uint32_t points_len, const char* scalars, uint32_t scalars_len, uint32_t n, char* res, uint32_t res_len);
+            int32_t bls_g1_weighted_sum(const char* points, uint32_t points_len, const char* scalars, uint32_t scalars_len, char* res, uint32_t res_len);
 
             __attribute__((sysio_wasm_import))
-            int32_t bls_g2_weighted_sum(const char* points, uint32_t points_len, const char* scalars, uint32_t scalars_len, uint32_t n, char* res, uint32_t res_len);
+            int32_t bls_g2_weighted_sum(const char* points, uint32_t points_len, const char* scalars, uint32_t scalars_len, char* res, uint32_t res_len);
 
             __attribute__((sysio_wasm_import))
-            int32_t bls_pairing(const char* g1_points, uint32_t g1_points_len, const char* g2_points, uint32_t g2_points_len, uint32_t n, char* res, uint32_t res_len);
+            int32_t bls_pairing(const char* g1_points, uint32_t g1_points_len, const char* g2_points, uint32_t g2_points_len, char* res, uint32_t res_len);
 
             __attribute__((sysio_wasm_import))
             int32_t bls_g1_map(const char* e, uint32_t e_len, char* res, uint32_t res_len);
@@ -207,7 +208,7 @@ namespace sysio {
             int32_t bls_g2_map(const char* e, uint32_t e_len, char* res, uint32_t res_len);
 
             __attribute__((sysio_wasm_import))
-            int32_t bls_fp_mod(const char* s, uint32_t s_len, char* res, uint32_t res_len);
+            void bls_fp_mod(const char* s, uint32_t s_len, char* res, uint32_t res_len);
 
             __attribute__((sysio_wasm_import))
             int32_t bls_fp_mul(const char* op1, uint32_t op1_len, const char* op2, uint32_t op2_len, char* res, uint32_t res_len);
@@ -241,35 +242,35 @@ namespace sysio {
         );
     }
 
+    /// G1 weighted sum of `num` points and scalars: `res = sum(g1_points[i] * scalars[i])`. Returns -1 for an
+    /// invalid point, else 0. `num == 0` fails the action, as the host does.
     inline int32_t bls_g1_weighted_sum(const bls_g1 g1_points[], const bls_scalar scalars[], uint32_t num, bls_g1& res) {
-        if (num == 0)
-           return return_code::failure;
+        sysio::check(num != 0, "bls_g1_weighted_sum: no points");
         return internal_use_do_not_use::bls_g1_weighted_sum(
             g1_points[0].data(), num * g1_points[0].size(),
             scalars[0].data(), num * scalars[0].size(),
-            num,
             res.data(), res.size()
         );
     }
 
+    /// G2 weighted sum of `num` points and scalars: `res = sum(g2_points[i] * scalars[i])`. Returns -1 for an
+    /// invalid point, else 0. `num == 0` fails the action, as the host does.
     inline int32_t bls_g2_weighted_sum(const bls_g2 g2_points[], const bls_scalar scalars[], uint32_t num, bls_g2& res) {
-        if (num == 0)
-           return return_code::failure;
+        sysio::check(num != 0, "bls_g2_weighted_sum: no points");
         return internal_use_do_not_use::bls_g2_weighted_sum(
             g2_points[0].data(), num * g2_points[0].size(),
             scalars[0].data(), num * scalars[0].size(),
-            num,
             res.data(), res.size()
         );
     }
 
+    /// Pairing of `num` G1/G2 pairs: `res = prod(e(g1_points[i], g2_points[i]))`. Returns -1 for an invalid point,
+    /// which here includes one outside the r-order subgroup, else 0. `num == 0` fails the action, as the host does.
     inline int32_t bls_pairing(const bls_g1 g1_points[], const bls_g2 g2_points[], const uint32_t num, bls_gt& res) {
-        if (num == 0)
-           return return_code::failure;
+        sysio::check(num != 0, "bls_pairing: no points");
         return internal_use_do_not_use::bls_pairing(
             g1_points[0].data(), num * g1_points[0].size(),
             g2_points[0].data(), num * g2_points[0].size(),
-            num,
             res.data(), res.size()
         );
     }
@@ -288,8 +289,9 @@ namespace sysio {
         );
     }
 
-    inline int32_t bls_fp_mod(const bls_s& s, bls_fp& res) {
-        return internal_use_do_not_use::bls_fp_mod(
+    /// Reduces the 64-byte little-endian integer `s` modulo the field prime into `res`. Cannot fail on input.
+    inline void bls_fp_mod(const bls_s& s, bls_fp& res) {
+        internal_use_do_not_use::bls_fp_mod(
             s.data(), s.size(),
             res.data(), res.size()
         );
@@ -467,6 +469,11 @@ namespace detail {
     inline bool bls_pop_verify(const bls_g1& pubkey, const bls_g2& signature_proof) {
         using namespace detail;
 
+        // The point at infinity pairs to one with anything, so it would verify with an all-zero proof.
+        if (pubkey == bls_g1{}) {
+            return false;
+        }
+
         bls_g1 g1_points[2] = {{0}, {0}};
         bls_g2 g2_points[2] = {{0}, {0}};
 
@@ -476,7 +483,7 @@ namespace detail {
         std::memcpy(g1_points[1].data(), pubkey.data(), pubkey.size());
         g2_fromMessage(pubkey, POP_CIPHERSUITE_ID, g2_points[1]);
 
-        // bls_pairing rejects a point that is not on the curve, and returns without writing res.
+        // bls_pairing rejects a point that is not on the curve or not in the subgroup, and returns without writing res.
         // Reading res without checking that compares whatever the buffer already held, so a key
         // the host refused to deserialize is accepted or rejected by accident.
         bls_gt r{};
@@ -489,6 +496,11 @@ namespace detail {
 
     // pubkey and signature are assumed to be in RAW affine little-endian bytes
     inline bool bls_signature_verify(const bls_g1& pubkey, const bls_g2& signature_proof, const std::string& msg) {
+        // See bls_pop_verify: the point at infinity is not a key.
+        if (pubkey == bls_g1{}) {
+            return false;
+        }
+
         bls_g1 g1_points[2] = {{0}, {0}};
         bls_g2 g2_points[2] = {{0}, {0}};
 

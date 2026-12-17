@@ -3,27 +3,27 @@
 Include `<sysio/crypto_ext.hpp>` for the C++ span API:
 
 ```cpp
-int32_t sysio::ed25519_verify(std::span<const char> signature,
-                             std::span<const char> public_key,
-                             std::span<const char> message);
+int32_t sysio::ed25519_verify(std::span<const char> message,
+                             std::span<const char> signature,
+                             std::span<const char> public_key);
 ```
 
 Include `<sysio/crypto_ext.h>` for the C pointer/length API:
 
 ```c
-int32_t ed25519_verify(const char* sig, uint32_t sig_len,
-                       const char* pub, uint32_t pub_len,
-                       const char* msg, uint32_t msg_len);
+int32_t ed25519_verify(const char* msg, uint32_t msg_len,
+                       const char* sig, uint32_t sig_len,
+                       const char* pub, uint32_t pub_len);
 ```
 
-Both APIs call `env.ed25519_verify` once. Pass a **64-byte detached signature**,
-a **32-byte public key**, and **0–65,536 unchanged message bytes**. There is no packed
-record, hex encoding, prehash, or `sysio::signature` / `sysio::public_key` variant
-prefix. Correctly signed empty messages are supported.
+Both take the message first, then the signature and the key, and call `env.ed25519_verify` once. Pass
+**0–65,536 unchanged message bytes**, a **64-byte detached signature** and a **32-byte public key**. There is
+no packed record, hex encoding, prehash, or `sysio::signature` / `sysio::public_key` variant prefix. Correctly
+signed empty messages are supported.
 
-The return value is **0 on success and -1 on failure**. Incorrect lengths,
-signatures, or keys return -1. Check `result == 0`; treating the result as a
-boolean reverses its meaning. Deadline/resource exhaustion and invalid WASM
+The return value is **0 on success and -1 for an invalid signature or key**. A signature that is not 64 bytes,
+a key that is not 32 bytes, or a message above 65,536 bytes fails the action. Check `result == 0`; treating the
+result as a boolean reverses its meaning. Deadline/resource exhaustion and invalid WASM
 memory abort the transaction. They are never converted into verification failures.
 
 ## Independent signatures in a WASM loop
@@ -46,7 +46,7 @@ constexpr int32_t verification_success = 0;
 bool verify_message(const char* message, uint32_t message_size,
                     const std::array<char, signature_size>& signature,
                     const std::array<char, public_key_size>& public_key) {
-   return sysio::ed25519_verify(signature, public_key, {message, message_size}) == verification_success;
+   return sysio::ed25519_verify({message, message_size}, signature, public_key) == verification_success;
 }
 
 /// Verify two signatures over the same message using the caller's original buffers.
@@ -56,15 +56,15 @@ bool verify_pair(const char* message, uint32_t message_size,
                  const std::array<char, signature_size>& second_signature,
                  const std::array<char, public_key_size>& second_key) {
    const std::array<sysio::ed25519_signature_view, 2> entries{{
-      {first_signature, first_key, {message, message_size}},
-      {second_signature, second_key, {message, message_size}}
+      {.message = {message, message_size}, .signature = first_signature, .public_key = first_key},
+      {.message = {message, message_size}, .signature = second_signature, .public_key = second_key}
    }};
    return sysio::ed25519_verify_batch(entries) == verification_success;
 }
 ```
 
-Each view holds three `std::span<const char>` members: `signature`, `public_key`,
-and `message`. Arrays and vectors convert directly, including on 64-bit native builds.
+Each view holds three `std::span<const char>` members: `message`, `signature`,
+and `public_key`. Arrays and vectors convert directly, including on 64-bit native builds.
 The views and referenced buffers must remain readable for the call's duration.
 The helper does not allocate, copy, or pack their contents. Repeated messages,
 keys, and signatures are permitted. Membership, signer uniqueness, weights,
@@ -85,8 +85,8 @@ Mixed-order public keys can verify; this API does not require prime-order subgro
 membership. See the [node acceptance rules](https://github.com/Wire-Network/wire-sysio/blob/master/docs/ed25519-verification.md)
 for the exact consensus policy.
 
-The node provides a six-argument import, with pointer/length pairs for signature,
-public key, and message, returning an `i32` result. It is available from genesis.
+The node provides a six-argument import, with pointer/length pairs for message,
+signature, and public key, returning an `i32` result. It is available from genesis.
 Contracts using this API require a node that provides the import. Existing
 digest-recovery APIs retain their behavior.
 

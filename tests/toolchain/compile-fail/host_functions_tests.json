@@ -6,7 +6,7 @@
         "exit-code": 255,
         "stderr": [
           "codegen error.*bool resource",
-          "codegen error.*bool setrelimit",
+          "codegen error.*bool pafeat",
           "codegen error.*bool bcpara",
           "codegen error.*bool setpriv",
           "codegen error.*bool kvset",
@@ -15,10 +15,11 @@
           "codegen error.*bool kvidxerase",
           "codegen error.*bool kvidxupdate",
           "codegen error.*bool setpp\\b",
-          "codegen error.*bool setppex",
           "codegen error.*bool swpp",
           "codegen error.*bool spp\\b",
-          "codegen error.*bool sendil\\b"
+          "codegen error.*bool sendil\\b",
+          "codegen error.*bool setbcparams\\b",
+          "codegen error.*bool setfin\\b"
         ]
       }
     }

@@ -28,7 +28,7 @@ struct project {
    const std::string cpp = "#include <@.hpp>\n"
                            "ACTION @::hi( name nm ) {\n"
                            "   /* fill in action body */\n"
-                           "   print_f(\"Name : %\\n\",nm);\n"
+                           "   print_fmt(\"Name : {}\\n\", nm);\n"
                            "}";
 
    const std::string hpp = "#include <sysio/sysio.hpp>\n"

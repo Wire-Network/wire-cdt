@@ -12,6 +12,13 @@
 
 #define SYSLIB_REFLECT_SEQ_NIL(x) (x)
 
+namespace sysio {
+   /// Whether `Stream` is the console stream `sysio::iostream`, which the serialization `operator<<` overloads leave to
+   /// the console's own `operator<<`: on it, `<<` prints the value.
+   template <typename Stream>
+   inline constexpr bool is_console_stream_v = false;
+}
+
 namespace sysio::serialization_detail {
 
 template<typename T>
@@ -71,7 +78,7 @@ constexpr bool image_member(std::size_t offset, std::size_t& next) {
        } \
     }.template operator()<TYPE>(); \
  } \
- template<typename DataStream> \
+ template<typename DataStream> requires ( !::sysio::is_console_stream_v<DataStream> ) \
  friend constexpr DataStream& operator << ( DataStream& ds, const TYPE& t ){ \
     uint32_t member_count = 0 BLUEGRASS_META_FOREACH_SEQ( SYSLIB_REFLECT_MEMBER_COUNT, +, MEMBERS ) ; \
     return member_count == 0 ? ds : (ds BLUEGRASS_META_FOREACH_SEQ( SYSLIB_REFLECT_MEMBER_OP, <<, MEMBERS ));\
@@ -92,7 +99,7 @@ constexpr bool image_member(std::size_t offset, std::size_t& next) {
  *  @param MEMBERS - a sequence of member names.  (field1)(field2)(field3)
  */
 #define SYSLIB_SERIALIZE_DERIVED( TYPE, BASE, MEMBERS ) \
- template<typename DataStream> \
+ template<typename DataStream> requires ( !::sysio::is_console_stream_v<DataStream> ) \
  friend constexpr DataStream& operator << ( DataStream& ds, const TYPE& t ){ \
     ds << static_cast<const BASE&>(t); \
     uint32_t member_count = 0 BLUEGRASS_META_FOREACH_SEQ( SYSLIB_REFLECT_MEMBER_COUNT, +, MEMBERS ); \
@@ -110,7 +117,7 @@ constexpr bool image_member(std::size_t offset, std::size_t& next) {
     return std::is_standard_layout_v<TYPE> && std::is_trivially_copyable_v<TYPE> \
        && sizeof(TYPE) == sizeof(BASE) && ::sysio::serialization_detail::abi_image<BASE>::value; \
  } \
- template<typename DataStream> \
+ template<typename DataStream> requires ( !::sysio::is_console_stream_v<DataStream> ) \
  friend constexpr DataStream& operator << ( DataStream& ds, const TYPE& t ){ \
     ds << static_cast<const BASE&>(t); \
     return ds;\

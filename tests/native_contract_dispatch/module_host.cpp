@@ -76,19 +76,12 @@ void send_inline(char*, std::size_t) {
    ++inline_count;
 }
 
-void sysio_assert(uint32_t test, const char* msg) {
-   if (!test)
-      throw assertion_failure(msg);
+[[noreturn]] void sysio_assert_message(const char* msg, uint32_t len) {
+   throw assertion_failure(std::string(msg, len));
 }
 
-void sysio_assert_message(uint32_t test, const char* msg, uint32_t len) {
-   if (!test)
-      throw assertion_failure(std::string(msg, len));
-}
-
-void sysio_assert_code(uint32_t test, uint64_t) {
-   if (!test)
-      throw assertion_failure("assertion code");
+[[noreturn]] void sysio_assert_code(uint64_t) {
+   throw assertion_failure("assertion code");
 }
 
 } // extern "C"

@@ -43,12 +43,12 @@ ACTION multi_index_example::set( name user ) {
 ACTION multi_index_example::print( name user ) {
    auto itr = testtab.find(user.value);
    check( itr != testtab.end(), "test table not set" );
-   sysio::print_f("Test Table : {%, %, %}\n", itr->test_primary, itr->secondary, itr->datum);
+   sysio::print_fmt("Test Table : {{{}, {}, {}}}\n", itr->test_primary, itr->secondary, itr->datum);
 }
 
 ACTION multi_index_example::bysec( name secid ) {
    auto idx = testtab.get_index<"secid"_n>();
-   for ( auto itr = idx.begin(); itr != idx.end(); itr++ ) {
+   for ( auto itr = idx.begin(); itr != idx.end(); ++itr ) {
       print( itr->test_primary );
    }
 }

@@ -4,6 +4,9 @@
 #include "../../core/sysio/crypto.hpp"
 #include "../../core/sysio/name.hpp"
 #include "../../core/sysio/serialize.hpp"
+#include "../../core/sysio/check.hpp"
+
+#include <cstring>
 
 namespace sysio {
 
@@ -22,19 +25,24 @@ namespace sysio {
          void set_privileged( uint64_t account, bool is_priv );
 
          __attribute__((sysio_wasm_import))
-         void set_blockchain_parameters_packed( char* data, uint32_t datalen );
+         void set_parameters_packed( const char* packed_parameters, uint32_t packed_parameters_size );
 
          __attribute__((sysio_wasm_import))
-         uint32_t get_blockchain_parameters_packed( char* data, uint32_t datalen );
-
-         __attribute((sysio_wasm_import))
-         int64_t set_proposed_producers( char*, uint32_t );
+         uint32_t get_parameters_packed( const char* packed_parameter_ids, uint32_t packed_parameter_ids_size,
+                                         char* packed_parameters, uint32_t packed_parameters_size );
 
          __attribute__((sysio_wasm_import))
-         void preactivate_feature( const capi_checksum256* feature_digest );
+         void set_proposed_producers( const char* producer_data, uint32_t producer_data_size );
 
          __attribute__((sysio_wasm_import))
-         int64_t set_proposed_producers_ex( uint64_t producer_data_format, char *producer_data, uint32_t producer_data_size );
+         void preactivate_feature( const char* feature_digest, uint32_t feature_digest_len );
+
+         __attribute__((sysio_wasm_import))
+         uint32_t get_wasm_parameters_packed( char* packed_parameters, uint32_t packed_parameters_size,
+                                              uint32_t max_version );
+
+         __attribute__((sysio_wasm_import))
+         void set_wasm_parameters_packed( const char* packed_parameters, uint32_t packed_parameters_size );
       }
    }
 
@@ -42,7 +50,36 @@ namespace sysio {
    *  @defgroup privileged Privileged
    *  @ingroup contracts
    *  @brief Defines C++ Privileged API
+   *
+   *  The functions that change chain state need a privileged contract. `is_privileged`, `get_resource_limits`,
+   *  `get_blockchain_parameters` and `get_wasm_parameters` only read, and any contract may call them.
    */
+
+   /**
+    *  The ids of the chain's configuration parameters, as `get_parameters_packed` and `set_parameters_packed` take
+    *  them. Each value packs as the type of the `blockchain_parameters` member of the same name.
+    *
+    *  @ingroup privileged
+    */
+   enum class blockchain_parameter_id : uint32_t {
+      max_block_net_usage          = 0,  ///< uint64_t
+      target_block_net_usage_pct   = 1,  ///< uint32_t
+      max_transaction_net_usage    = 2,  ///< uint32_t
+      net_usage_leeway             = 3,  ///< uint32_t
+      max_block_cpu_usage          = 4,  ///< uint32_t
+      target_block_cpu_usage_pct   = 5,  ///< uint32_t
+      max_transaction_cpu_usage    = 6,  ///< uint32_t
+      min_transaction_cpu_usage    = 7,  ///< uint32_t
+      max_transaction_lifetime     = 8,  ///< uint32_t
+      max_inline_action_size       = 9,  ///< uint32_t
+      max_inline_action_depth      = 10, ///< uint16_t
+      max_authority_depth          = 11, ///< uint16_t
+      max_action_return_value_size = 12, ///< uint32_t
+      max_kv_key_size              = 13, ///< uint32_t
+      max_kv_value_size            = 14, ///< uint32_t
+      max_kv_secondary_key_size    = 15, ///< uint32_t
+      notify_cpu_stipend           = 16  ///< uint32_t
+   };
 
    /**
     *  Tunable blockchain configuration that can be changed via consensus
@@ -105,12 +142,6 @@ namespace sysio {
       uint32_t max_transaction_lifetime;
 
       /**
-      * The maximum number of seconds that can be imposed as a delay requirement by authorization checks
-      * @brief The maximum number of seconds that can be imposed as a delay requirement by authorization checks
-      */
-      uint32_t max_transaction_delay;
-
-      /**
        * Maximum size of inline action
        * @brief Maximum size of inline action
        */
@@ -162,7 +193,7 @@ namespace sysio {
                         (max_block_cpu_usage)(target_block_cpu_usage_pct)
                         (max_transaction_cpu_usage)(min_transaction_cpu_usage)
 
-                        (max_transaction_lifetime)(max_transaction_delay)
+                        (max_transaction_lifetime)
                         (max_inline_action_size)(max_inline_action_depth)(max_authority_depth)
 
                         (max_action_return_value_size)
@@ -172,7 +203,7 @@ namespace sysio {
    };
 
    /**
-    *  Set the blockchain parameters
+    *  Set the blockchain parameters: every `blockchain_parameter_id`, through `set_parameters_packed`
     *
     *  @ingroup privileged
     *  @param params - New blockchain parameters to set
@@ -180,12 +211,82 @@ namespace sysio {
    void set_blockchain_parameters(const sysio::blockchain_parameters& params);
 
    /**
-    *  Retrieve the blolckchain parameters
+    *  Retrieve the blockchain parameters: every `blockchain_parameter_id`, through `get_parameters_packed`
+    *
+    *  Fails the action if the chain's reply is not exactly one value for each id.
     *
     *  @ingroup privileged
     *  @param params - It will be replaced with the retrieved blockchain params
     */
    void get_blockchain_parameters(sysio::blockchain_parameters& params);
+
+   /**
+    *  The limits on contract WebAssembly modules, as `get_wasm_parameters_packed` and `set_wasm_parameters_packed`
+    *  pack them after their version
+    *
+    *  @ingroup privileged
+    */
+   struct wasm_parameters {
+      uint32_t max_mutable_global_bytes; ///< bytes of mutable globals: 4 for an i32 or f32, 8 for an i64 or f64
+      uint32_t max_table_elements;       ///< elements of a table
+      uint32_t max_section_elements;     ///< elements of each section
+      uint32_t max_linear_memory_init;   ///< bytes of memory data segments may initialize, from address 0
+      uint32_t max_func_local_bytes;     ///< bytes of a function's parameters and locals
+      uint32_t max_nested_structures;    ///< nesting depth of structured control instructions, the function included
+      uint32_t max_symbol_bytes;         ///< bytes of an import or export name
+      uint32_t max_module_bytes;         ///< bytes of a module
+      uint32_t max_code_bytes;           ///< bytes of a function body
+      uint32_t max_pages;                ///< 64 KiB pages of linear memory
+      uint32_t max_call_depth;           ///< functions on the stack
+
+      SYSLIB_SERIALIZE( wasm_parameters, (max_mutable_global_bytes)(max_table_elements)(max_section_elements)
+                        (max_linear_memory_init)(max_func_local_bytes)(max_nested_structures)(max_symbol_bytes)
+                        (max_module_bytes)(max_code_bytes)(max_pages)(max_call_depth) )
+   };
+
+   namespace privileged_detail {
+      /// The version `get_wasm_parameters_packed` and `set_wasm_parameters_packed` pack before the limits.
+      inline constexpr uint32_t wasm_parameters_version = 0;
+
+      /// The packed size: the version, then the limits.
+      inline constexpr uint32_t packed_wasm_parameters_size = sizeof( uint32_t ) + sizeof( wasm_parameters );
+
+      static_assert( sizeof( wasm_parameters ) == 11 * sizeof( uint32_t ), "wasm_parameters packs as its bytes" );
+   }
+
+   /**
+    *  Set the limits on contract WebAssembly modules, through `set_wasm_parameters_packed`
+    *
+    *  @ingroup privileged
+    *  @param params - the new limits
+    */
+   inline void set_wasm_parameters( const wasm_parameters& params ) {
+      char packed[privileged_detail::packed_wasm_parameters_size];
+      std::memcpy( packed, &privileged_detail::wasm_parameters_version, sizeof( uint32_t ) );
+      std::memcpy( packed + sizeof( uint32_t ), &params, sizeof( params ) );
+      internal_use_do_not_use::set_wasm_parameters_packed( packed, sizeof( packed ) );
+   }
+
+   /**
+    *  Retrieve the limits on contract WebAssembly modules, through `get_wasm_parameters_packed`
+    *
+    *  Fails the action if the chain's reply is not version 0 of the limits.
+    *
+    *  @ingroup privileged
+    *  @return the current limits
+    */
+   inline wasm_parameters get_wasm_parameters() {
+      char packed[privileged_detail::packed_wasm_parameters_size];
+      const uint32_t size = internal_use_do_not_use::get_wasm_parameters_packed(
+         packed, sizeof( packed ), privileged_detail::wasm_parameters_version );
+      uint32_t version = 0;
+      std::memcpy( &version, packed, sizeof( version ) );
+      sysio::check( size == sizeof( packed ) && version == privileged_detail::wasm_parameters_version,
+                    "get_wasm_parameters: unexpected reply" );
+      wasm_parameters params;
+      std::memcpy( &params, packed + sizeof( uint32_t ), sizeof( params ) );
+      return params;
+   }
 
     /**
     *  Get the resource limits of an account
@@ -214,31 +315,15 @@ namespace sysio {
    }
 
    /**
-    *  Proposes a schedule change using the legacy producer key format
+    *  Proposes a schedule change
     *
     *  @ingroup privileged
     *  @note Once the block that contains the proposal becomes irreversible, the schedule is promoted to "pending" automatically. Once the block that promotes the schedule is irreversible, the schedule will become "active"
-    *  @param producers - vector of producer keys
-    *
-    *  @return an optional value of the version of the new proposed schedule if successful
+    *  @param prods - vector of producer authorities. An invalid schedule fails the action.
     */
-   std::optional<uint64_t> set_proposed_producers( const std::vector<producer_key>& prods );
-
-   /**
-    *  Proposes a schedule change using the more flexible key format
-    *
-    *  @ingroup privileged
-    *  @note Once the block that contains the proposal becomes irreversible, the schedule is promoted to "pending" automatically. Once the block that promotes the schedule is irreversible, the schedule will become "active"
-    *  @param producers - vector of producer authorities
-    *
-    *  @return an optional value of the version of the new proposed schedule if successful
-    */
-   inline std::optional<uint64_t> set_proposed_producers( const std::vector<producer_authority>& prods ) {
-      auto packed_prods = sysio::pack( prods );
-      int64_t ret = internal_use_do_not_use::set_proposed_producers_ex(1, (char*)packed_prods.data(), packed_prods.size());
-      if (ret >= 0)
-        return static_cast<uint64_t>(ret);
-      return {};
+   inline void set_proposed_producers( const std::vector<producer_authority>& prods ) {
+      const auto packed_prods = sysio::pack( prods );
+      internal_use_do_not_use::set_proposed_producers( packed_prods.data(), packed_prods.size() );
    }
 
    /**
@@ -271,10 +356,9 @@ namespace sysio {
     * @param feature_digest - digest of the protocol feature to pre-activate
     */
    inline void preactivate_feature( const checksum256& feature_digest ) {
-      auto feature_digest_data = feature_digest.extract_as_byte_array();
-      internal_use_do_not_use::preactivate_feature(
-         reinterpret_cast<const internal_use_do_not_use::capi_checksum256*>( feature_digest_data.data() )
-      );
+      const auto feature_digest_data = feature_digest.extract_as_byte_array();
+      internal_use_do_not_use::preactivate_feature( reinterpret_cast<const char*>( feature_digest_data.data() ),
+                                                    feature_digest_data.size() );
    }
 
 }

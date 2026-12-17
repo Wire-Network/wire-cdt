@@ -42,9 +42,6 @@ namespace sysio {
          void send_inline(char *serialized_action, size_t size);
 
          __attribute__((sysio_wasm_import))
-         uint64_t  publication_time();
-
-         __attribute__((sysio_wasm_import))
          uint64_t current_receiver();
 
          __attribute__((sysio_wasm_import))
@@ -141,16 +138,6 @@ namespace sysio {
    }
 
    /**
-   *  Returns the time in microseconds from 1970 of the publication_time
-   *
-   *  @ingroup action
-   *  @return the time in microseconds from 1970 of the publication_time
-   */
-   inline time_point  publication_time() {
-     return time_point( microseconds ( internal_use_do_not_use::publication_time() ) );
-   }
-
-   /**
    *  Get the current receiver of the action
    *  @return the account which specifies the current receiver of the action
    */
@@ -175,7 +162,7 @@ namespace sysio {
 
        using VersionType = decltype(code_hash_result::struct_version);
        const VersionType STRUCT_VERSION = 0;
-       auto response_size =
+       size_t response_size =
            internal_use_do_not_use::get_code_hash(account.value, STRUCT_VERSION, struct_buffer, struct_buffer_size);
        // Safety check: in this case, response size should never exceed our buffer, but just in case...
        bool buffer_on_heap = false;
@@ -188,6 +175,7 @@ namespace sysio {
            } else {
                struct_buffer = (char*)alloca(response_size);
            }
+           struct_buffer_size = response_size;
            internal_use_do_not_use::get_code_hash(account.value, STRUCT_VERSION, struct_buffer, struct_buffer_size);
        }
 
@@ -208,9 +196,9 @@ namespace sysio {
     *  @ingroup action
     *  @param msg - a pointer where up to length bytes of the current action data will be copied
     *  @param len - len of the current action data to be copied, 0 to report required size
-    *  @return the number of bytes copied to msg, or number of bytes that can be copied if len==0 passed
+    *  @return the bytes copied, `min(len, size)`, or the full size of the action data when `len` is 0
     *  @pre `msg` is a valid pointer to a range of memory at least `len` bytes long
-    *  @post `msg` is filled with packed action data
+    *  @post `msg` holds the first `len` bytes of the packed action data, or all of it if that is smaller
     */
    inline uint32_t read_action_data( void* msg, uint32_t len ) {
      return internal_use_do_not_use::read_action_data(msg, len);

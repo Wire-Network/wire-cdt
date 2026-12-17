@@ -32,28 +32,23 @@ extern "C" {
  * @code
  * // Assume this action is used for the following examples:
  * // {
- * //  "code": "eos",
- * //  "type": "transfer",
- * //  "authorization": [{ "account": "inita", "permission": "active" }],
- * //  "data": {
- * //    "from": "inita",
- * //    "to": "initb",
- * //    "amount": 1000
- * //  }
+ * //  "account": "sysio.token",
+ * //  "name": "transfer",
+ * //  "authorization": [{ "actor": "alice", "permission": "active" }],
+ * //  "data": { "from": "alice", "to": "bob", "quantity": "1.0000 SYS", "memo": "" }
  * // }
  *
  * char buffer[128];
- * uint32_t total = read_action(buffer, 5); // buffer contains the content of the action up to 5 bytes
- * print(total); // Output: 5
+ * uint32_t copied = read_action_data(buffer, 5); // buffer holds the first 5 bytes of the action data
+ * print(copied); // Output: 5
  *
- * uint32_t msgsize = action_size();
+ * uint32_t msgsize = action_data_size();
  * print(msgsize); // Output: size of the above action's data field
  *
-
- * require_recipient("initc"_n); // initc account will be notified for this action
+ * require_recipient("bob"_n); // bob is notified of this action
  *
- * require_auth("inita"_n); // Do nothing since inita exists in the auth list
- * require_auth("initb"_n); // Throws an exception
+ * require_auth("alice"_n); // Does nothing: alice is in the authorization list
+ * require_auth("bob"_n); // Fails the action
  *
  * print(current_time()); // Output: timestamp (in microseconds since 1970) of current block
  *
@@ -64,14 +59,17 @@ extern "C" {
  */
 
 /**
- *  Copy up to length bytes of current action data to the specified location
+ *  Copy the current action data to the specified location
+ *
+ *  A `len` of 0 copies nothing and returns the size; a `len` smaller than the action data receives its first `len`
+ *  bytes.
  *
  *  @brief Copy current action data to the specified location
- *  @param msg - a pointer where up to length bytes of the current action data will be copied
- *  @param len - len of the current action data to be copied, 0 to report required size
- *  @return the number of bytes copied to msg, or number of bytes that can be copied if len==0 passed
+ *  @param msg - a pointer where up to `len` bytes of the current action data will be copied
+ *  @param len - size of `msg`, in bytes; 0 to query the size
+ *  @return the bytes copied, `min(len, size)`, or the full size of the action data when `len` is 0
  *  @pre `msg` is a valid pointer to a range of memory at least `len` bytes long
- *  @post `msg` is filled with packed action data
+ *  @post `msg` holds the first `min(len, size)` bytes of the packed action data
  */
 __attribute__((sysio_wasm_import))
 uint32_t read_action_data( void* msg, uint32_t len );
@@ -142,14 +140,6 @@ __attribute__((sysio_wasm_import))
 void send_inline(char *serialized_action, size_t size);
 
 /**
- *  Returns the time in microseconds from 1970 of the publication_time
- *  @brief Get the publication time
- *  @return the time in microseconds from 1970 of the publication_time
- */
-__attribute__((sysio_wasm_import))
-uint64_t  publication_time( void );
-
-/**
  *  Get the current receiver of the action
  *  @brief Get the current receiver of the action
  *  @return the account which specifies the current receiver of the action
@@ -161,8 +151,9 @@ capi_name current_receiver( void );
  *  Get the hash of the code currently published on the given account
  *  @param account Name of the account to hash the code of
  *  @param struct_version Must be 0. Any other value fails the action.
- *  @param result_buffer Buffer wherein the result should be written
- *  @param buffer_size Size in bytes of result_buffer
+ *  @param result_buffer Buffer wherein the result should be written; a short buffer receives the result's prefix
+ *  @param buffer_size Size in bytes of result_buffer; 0 to query the size
+ *  @return the full size of the packed result, whatever buffer_size is
  */
  __attribute__((sysio_wasm_import))
  uint32_t get_code_hash( uint64_t account, uint32_t struct_version, char* result_buffer, size_t buffer_size );
