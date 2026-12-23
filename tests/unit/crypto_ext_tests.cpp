@@ -10,6 +10,7 @@
 
 #include <array>
 #include <cstring>
+#include <string>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -254,6 +255,43 @@ SYSIO_TEST_BEGIN(k1_recover_uncompressed_test)
    CHECK_EQUAL( pub[0], 0x04 )
 SYSIO_TEST_END
 
+// For an EM signature, k1_recover_uncompressed recovers over the EIP-191 hash of "WIRE message", a line feed and the
+// digest's lowercase hex, and hands k1_recover the signature with its recovery byte first.
+SYSIO_TEST_BEGIN(k1_recover_uncompressed_em_test)
+   sysio::ecc_signature raw{};
+   raw[0]  = 'r';
+   raw[32] = 's';
+   raw[64] = 28; // v
+   const sysio::signature         sig{ std::in_place_index<3>, raw };
+   const std::array<uint8_t, 32>  digest_bytes{ 0xd1, 0x0f };
+   const sysio::checksum256       digest{ digest_bytes };
+   const std::string signed_text  = "WIRE message\nd10f" + std::string( 60, '0' );
+   const std::string wallet_bytes = "\x19" "Ethereum Signed Message:\n77" + signed_text;
+   CHECK_EQUAL( signed_text.size(), 77u )
+   intrinsics::set_intrinsic<intrinsics::sha3>(
+      [&]( const char* data, uint32_t data_len, char* hash, uint32_t hash_len, bool keccak ) {
+         CHECK_EQUAL( std::string( data, data_len ), wallet_bytes )
+         CHECK_EQUAL( hash_len, 32u )
+         CHECK_EQUAL( keccak, true )
+         std::memset( hash, 0xe1, hash_len );
+      } );
+   intrinsics::set_intrinsic<intrinsics::k1_recover>(
+      [&]( const char* dig, uint32_t dig_len, const char* s, uint32_t s_len, char* p, uint32_t p_len ) -> int32_t {
+         CHECK_EQUAL( dig_len, 32u )
+         CHECK_EQUAL( static_cast<uint8_t>(dig[0]), 0xe1 )
+         CHECK_EQUAL( static_cast<uint8_t>(dig[31]), 0xe1 )
+         CHECK_EQUAL( s_len, 65u )
+         CHECK_EQUAL( s[0], 28 )
+         CHECK_EQUAL( s[1], 'r' )
+         CHECK_EQUAL( s[33], 's' )
+         CHECK_EQUAL( p_len, 65u )
+         p[0] = 0x04;
+         return 0;
+      } );
+   const std::array<char, 65> pub = sysio::k1_recover_uncompressed( sig, digest );
+   CHECK_EQUAL( pub[0], 0x04 )
+SYSIO_TEST_END
+
 // Argument order and return values of the crypto extension wrappers after the pre-launch ABI change: k1_recover takes
 // the digest first, alt_bn128_pair returns the host's 0 / 1 / -1 unchanged, blake2_f and blake2b_256 return nothing.
 SYSIO_TEST_BEGIN(crypto_ext_wrapper_order_test)
@@ -330,6 +368,7 @@ int main(int argc, char* argv[]) {
    SYSIO_TEST(bls_weighted_sum_spans_test)
    SYSIO_TEST(crypto_ext_wrapper_order_test)
    SYSIO_TEST(k1_recover_uncompressed_test)
+   SYSIO_TEST(k1_recover_uncompressed_em_test)
 
    return has_failed();
 }
