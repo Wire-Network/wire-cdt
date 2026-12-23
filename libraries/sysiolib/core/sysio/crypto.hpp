@@ -521,6 +521,11 @@ namespace sysio {
    /**
     *  Calculates the public key used for a given signature on a given digest.
     *
+    *  An Ethereum (EM) or Solana (ED) signature covers the text "WIRE message", a
+    *  line feed and the digest as 64 lowercase hex characters, which an Ethereum
+    *  wallet signs with personal_sign and a Solana wallet with signMessage. This
+    *  also holds for @ref try_recover_key and @ref assert_recover_key.
+    *
     *  Aborts the transaction if the signature is malformed or cannot be
     *  recovered. Use @ref try_recover_key instead when the signature bytes
     *  are untrusted and the caller must not abort on bad input.
