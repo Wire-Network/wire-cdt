@@ -216,6 +216,25 @@ SYSIO_TEST_BEGIN(unsigned_int_decode_test)
    CHECK_ASSERT( "get", ([]() { decode_unsigned_int( { 0xff, 0xff, 0xff, 0xff } ); }) )
 SYSIO_TEST_END
 
+SYSIO_TEST_BEGIN(signed_int_decode_test)
+   constexpr char continuation = char(0x80);
+   constexpr char sentinel = char(0x7f);
+   CHECK_ASSERT("signed_int is longer than five bytes", ([=]() {
+      // With no sixth byte, an extra read would fail with the stream's "get" assertion.
+      const char overlong[]{continuation, continuation, continuation, continuation, continuation};
+      datastream<const char*> in{overlong, sizeof(overlong)};
+      signed_int value{};
+      in >> value;
+   }))
+
+   const char minimum[]{char(0xff), char(0xff), char(0xff), char(0xff), char(0x0f), sentinel};
+   datastream<const char*> valid{minimum, sizeof(minimum)};
+   signed_int value{};
+   valid >> value;
+   CHECK_EQUAL(value.value, i32min)
+   CHECK_EQUAL(valid.remaining(), size_t{1})
+SYSIO_TEST_END
+
 // Defined in `sysio.cdt/libraries/sysio/varint.hpp`
 SYSIO_TEST_BEGIN(signed_int_type_test)
    //// signed_int(uint32_t)
@@ -563,6 +582,7 @@ int main(int argc, char* argv[]) {
    SYSIO_TEST(unsigned_int_type_test)
    SYSIO_TEST(unsigned_int_decode_test)
    SYSIO_TEST(signed_int_type_test);
+   SYSIO_TEST(signed_int_decode_test);
    SYSIO_TEST(unsigned_int_constexpr_test);
    SYSIO_TEST(signed_int_constexpr_test);
    return has_failed();
