@@ -5,7 +5,7 @@
 #pragma once
 
 #include <cstdint>
-#include <sysio/check.hpp>
+#include "check.hpp"
 
 namespace sysio {
    /**
