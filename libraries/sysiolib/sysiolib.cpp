@@ -34,6 +34,7 @@ namespace {
       f( id::max_kv_value_size,            p.max_kv_value_size );
       f( id::max_kv_secondary_key_size,    p.max_kv_secondary_key_size );
       f( id::notify_cpu_stipend,           p.notify_cpu_stipend );
+      f( id::max_transaction_inline_bytes, p.max_transaction_inline_bytes );
    }
 
    /// The wire value of a parameter id. `magic_enum` is not on the CDT libraries' include path.

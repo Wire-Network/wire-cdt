@@ -22,8 +22,8 @@ using sysio::producer_authority;
 using sysio::producer_key;
 
 namespace {
-   /// Number of chain configuration parameters (ids 0 to 16).
-   constexpr uint32_t parameter_count = 17;
+   /// Number of chain configuration parameters (ids 0 to 17).
+   constexpr uint32_t parameter_count = 18;
 
    /// A parameter set with a distinct value in every field.
    blockchain_parameters sample_parameters() {
@@ -45,6 +45,7 @@ namespace {
       p.max_kv_value_size            = 1014;
       p.max_kv_secondary_key_size    = 1015;
       p.notify_cpu_stipend           = 1016;
+      p.max_transaction_inline_bytes = 1017;
       return p;
    }
 
@@ -75,6 +76,7 @@ namespace {
       out += char( 14 ); put( out, p.max_kv_value_size );
       out += char( 15 ); put( out, p.max_kv_secondary_key_size );
       out += char( 16 ); put( out, p.notify_cpu_stipend );
+      out += char( 17 ); put( out, p.max_transaction_inline_bytes );
       return out;
    }
 
@@ -95,7 +97,7 @@ namespace {
    }
 }
 
-// set_blockchain_parameters sends every id 0..16 with its value packed as its own type.
+// set_blockchain_parameters sends every id 0..17 with its value packed as its own type.
 SYSIO_TEST_BEGIN(set_blockchain_parameters_test)
    std::string sent;
    intrinsics::set_intrinsic<intrinsics::set_parameters_packed>(
@@ -103,7 +105,7 @@ SYSIO_TEST_BEGIN(set_blockchain_parameters_test)
    const blockchain_parameters params = sample_parameters();
    sysio::set_blockchain_parameters( params );
    CHECK_EQUAL( sent, packed_parameters( params ) )
-   CHECK_EQUAL( sent.size(), 86u ) // the count, 17 one-byte ids, and the values: one u64, fourteen u32, two u16
+   CHECK_EQUAL( sent.size(), 91u ) // the count, 18 one-byte ids, and the values: one u64, fifteen u32, two u16
 SYSIO_TEST_END
 
 // set_wasm_parameters and get_wasm_parameters pack version 0, then the eleven limits little-endian.
