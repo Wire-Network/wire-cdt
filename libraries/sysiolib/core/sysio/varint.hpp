@@ -243,10 +243,8 @@ namespace sysio {
        /**
         *  Deserialize an unsigned_int object
         *
-        *  Reads the value the way the node reads it: at most five bytes, so a value ends after its fifth byte
-        *  whatever that byte's continuation bit says, and bits beyond the 32nd are discarded. Any byte string
-        *  therefore decodes to the same value, and leaves the stream at the same position, in a contract as in
-        *  the node.
+        *  Like the node, reads at most five bytes and fails if the fifth byte has its
+        *  continuation bit set. Payload bits beyond the 32nd are discarded.
         *
         *  @param ds - The stream to read
         *  @param vi - The destination for deserialized value
@@ -262,6 +260,7 @@ namespace sysio {
             v |= uint32_t(uint8_t(b) & detail::varint::payload_mask) << by;
             by += detail::varint::bits_per_byte;
          } while( (uint8_t(b) & detail::varint::continuation_bit) && by < detail::varint::value_bits );
+         sysio::check(!(uint8_t(b) & detail::varint::continuation_bit), "unsigned_int is longer than five bytes");
          vi.value = v;
          return ds;
        }
@@ -474,7 +473,10 @@ namespace sysio {
        }
 
        /**
-        *  Deserialize an signed_int object
+        *  Deserialize a signed_int object
+        *
+        *  Like the node, reads at most five bytes and fails if the fifth byte has its
+        *  continuation bit set. Payload bits beyond the 32nd are discarded before Zig-Zag decoding.
         *
         *  @param ds - The stream to read
         *  @param vi - The destination for deserialized value

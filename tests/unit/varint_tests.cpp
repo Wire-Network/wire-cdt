@@ -125,19 +125,18 @@ SYSIO_TEST_BEGIN(unsigned_int_type_test)
    CHECK_EQUAL( cui, ui)
 SYSIO_TEST_END
 
-/// One `unsigned_int` decoded from the front of a byte string: its value and how many bytes it used.
-struct decoded_unsigned_int {
-   uint32_t value;
-   size_t   bytes_read;
-};
-
-/// Decodes one `unsigned_int` from the front of `bytes`.
-static decoded_unsigned_int decode_unsigned_int( std::initializer_list<uint8_t> bytes ) {
-   const std::vector<char> buffer( bytes.begin(), bytes.end() );
-   datastream<const char*> ds{ buffer.data(), buffer.size() };
-   unsigned_int ui{};
-   ds >> ui;
-   return { ui.value, ds.tellp() };
+/// Decodes one varint from the front of `bytes` and reports how many bytes it used.
+template<typename Varint>
+static auto decode_varint( std::initializer_list<uint8_t> bytes ) {
+   const char* data = reinterpret_cast<const char*>(bytes.begin());
+   datastream<const char*> ds{ data, bytes.size() };
+   Varint decoded{};
+   ds >> decoded;
+   struct result {
+      decltype(decoded.value) value;
+      size_t                  bytes_read;
+   };
+   return result{ decoded.value, ds.tellp() };
 }
 
 // Defined in `sysio.cdt/libraries/sysio/varint.hpp`: decoding reads every byte string the way the node does
@@ -167,29 +166,32 @@ SYSIO_TEST_BEGIN(unsigned_int_decode_test)
 
    // A longer encoding of the same value, up to five bytes, decodes to that value and is read to its end.
    {
-      const auto d = decode_unsigned_int( { 0x80, 0x00 } );
+      const auto d = decode_varint<unsigned_int>( { 0x80, 0x00 } );
       CHECK_EQUAL( d.value, uint32_t{ 0 } )
       CHECK_EQUAL( d.bytes_read, size_t{ 2 } )
    }
    {
-      const auto d = decode_unsigned_int( { 0xff, 0x80, 0x00 } );
+      const auto d = decode_varint<unsigned_int>( { 0xff, 0x80, 0x00 } );
       CHECK_EQUAL( d.value, uint32_t{ 0x7f } )
       CHECK_EQUAL( d.bytes_read, size_t{ 3 } )
    }
    {
-      const auto d = decode_unsigned_int( { 0x80, 0x80, 0x80, 0x80, 0x00 } );
+      const auto d = decode_varint<unsigned_int>( { 0x80, 0x80, 0x80, 0x80, 0x00 } );
       CHECK_EQUAL( d.value, uint32_t{ 0 } )
       CHECK_EQUAL( d.bytes_read, size_t{ 5 } )
    }
 
-   // A value ends after its fifth byte whatever that byte's continuation bit says; the next byte is not part of it.
+   // A continuation bit in the fifth byte fails without reading a sixth byte.
+   CHECK_ASSERT( "unsigned_int is longer than five bytes", ([]() {
+      decode_varint<unsigned_int>( { 0x80, 0x80, 0x80, 0x80, 0x80 } );
+   }) )
+   CHECK_ASSERT( "unsigned_int is longer than five bytes", ([]() {
+      decode_varint<unsigned_int>( { 0x80, 0x80, 0x80, 0x80, 0x80, 0x05 } );
+   }) )
+
+   // A terminating fifth byte leaves any following bytes in the stream.
    {
-      const auto d = decode_unsigned_int( { 0x80, 0x80, 0x80, 0x80, 0x80, 0x05 } );
-      CHECK_EQUAL( d.value, uint32_t{ 0 } )
-      CHECK_EQUAL( d.bytes_read, size_t{ 5 } )
-   }
-   {
-      const std::vector<char> buffer{ char( 0x81 ), char( 0x80 ), char( 0x80 ), char( 0x80 ), char( 0x81 ), 0x05 };
+      const std::vector<char> buffer{ char( 0x81 ), char( 0x80 ), char( 0x80 ), char( 0x80 ), 0x01, 0x05 };
       datastream<const char*> ds{ buffer.data(), buffer.size() };
       unsigned_int first{}, second{};
       ds >> first >> second;
@@ -200,39 +202,57 @@ SYSIO_TEST_BEGIN(unsigned_int_decode_test)
 
    // Bits of the fifth byte beyond the 32nd value bit are discarded.
    {
-      const auto d = decode_unsigned_int( { 0xff, 0xff, 0xff, 0xff, 0x7f } );
+      const auto d = decode_varint<unsigned_int>( { 0xff, 0xff, 0xff, 0xff, 0x7f } );
       CHECK_EQUAL( d.value, u32max )
       CHECK_EQUAL( d.bytes_read, size_t{ 5 } )
    }
    {
-      const auto d = decode_unsigned_int( { 0x80, 0x80, 0x80, 0x80, 0x70 } );
+      const auto d = decode_varint<unsigned_int>( { 0x80, 0x80, 0x80, 0x80, 0x70 } );
       CHECK_EQUAL( d.value, uint32_t{ 0 } )
       CHECK_EQUAL( d.bytes_read, size_t{ 5 } )
    }
 
    // An encoding cut short fails the stream's bounds check.
-   CHECK_ASSERT( "get", ([]() { decode_unsigned_int( {} ); }) )
-   CHECK_ASSERT( "get", ([]() { decode_unsigned_int( { 0x80 } ); }) )
-   CHECK_ASSERT( "get", ([]() { decode_unsigned_int( { 0xff, 0xff, 0xff, 0xff } ); }) )
+   CHECK_ASSERT( "get", ([]() { decode_varint<unsigned_int>( {} ); }) )
+   CHECK_ASSERT( "get", ([]() { decode_varint<unsigned_int>( { 0x80 } ); }) )
+   CHECK_ASSERT( "get", ([]() { decode_varint<unsigned_int>( { 0xff, 0xff, 0xff, 0xff } ); }) )
 SYSIO_TEST_END
 
 SYSIO_TEST_BEGIN(signed_int_decode_test)
-   constexpr char continuation = char(0x80);
-   constexpr char sentinel = char(0x7f);
-   CHECK_ASSERT("signed_int is longer than five bytes", ([=]() {
-      // With no sixth byte, an extra read would fail with the stream's "get" assertion.
-      const char overlong[]{continuation, continuation, continuation, continuation, continuation};
-      datastream<const char*> in{overlong, sizeof(overlong)};
-      signed_int value{};
-      in >> value;
-   }))
+   // A continuation bit in the fifth byte fails without reading a sixth byte.
+   CHECK_ASSERT( "signed_int is longer than five bytes", ([]() {
+      decode_varint<signed_int>( { 0x80, 0x80, 0x80, 0x80, 0x80 } );
+   }) )
 
-   const char minimum[]{char(0xff), char(0xff), char(0xff), char(0xff), char(0x0f), sentinel};
-   datastream<const char*> valid{minimum, sizeof(minimum)};
-   signed_int value{};
-   valid >> value;
-   CHECK_EQUAL(value.value, i32min)
-   CHECK_EQUAL(valid.remaining(), size_t{1})
+   // A terminating fifth byte leaves any following bytes in the stream.
+   {
+      const auto d = decode_varint<signed_int>( { 0xff, 0xff, 0xff, 0xff, 0x0f, 0x7f } );
+      CHECK_EQUAL( d.value, i32min )
+      CHECK_EQUAL( d.bytes_read, size_t{ 5 } )
+   }
+
+   // Bits of the fifth byte beyond the 32nd value bit are discarded.
+   {
+      const auto d = decode_varint<signed_int>( { 0xff, 0xff, 0xff, 0xff, 0x7f } );
+      CHECK_EQUAL( d.value, i32min )
+      CHECK_EQUAL( d.bytes_read, size_t{ 5 } )
+   }
+
+   // Padded encodings are accepted and read to their end.
+   {
+      const auto d = decode_varint<signed_int>( { 0x80, 0x80, 0x80, 0x80, 0x00 } );
+      CHECK_EQUAL( d.value, int32_t{ 0 } )
+      CHECK_EQUAL( d.bytes_read, size_t{ 5 } )
+   }
+   {
+      const auto d = decode_varint<signed_int>( { 0x81, 0x80, 0x80, 0x80, 0x00 } );
+      CHECK_EQUAL( d.value, int32_t{ -1 } )
+      CHECK_EQUAL( d.bytes_read, size_t{ 5 } )
+   }
+
+   // An encoding cut short fails the stream's bounds check.
+   CHECK_ASSERT( "get", ([]() { decode_varint<signed_int>( { 0x80 } ); }) )
+   CHECK_ASSERT( "get", ([]() { decode_varint<signed_int>( { 0xff, 0xff, 0xff, 0xff } ); }) )
 SYSIO_TEST_END
 
 // Defined in `sysio.cdt/libraries/sysio/varint.hpp`
