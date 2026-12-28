@@ -78,7 +78,8 @@ namespace sysio {
       max_kv_key_size              = 13, ///< uint32_t
       max_kv_value_size            = 14, ///< uint32_t
       max_kv_secondary_key_size    = 15, ///< uint32_t
-      notify_cpu_stipend           = 16  ///< uint32_t
+      notify_cpu_stipend           = 16, ///< uint32_t
+      max_transaction_inline_bytes = 17  ///< uint32_t
    };
 
    /**
@@ -185,6 +186,12 @@ namespace sysio {
        */
       uint32_t notify_cpu_stipend;
 
+      /**
+       * Most bytes the inline actions and notifications of one transaction may carry together, each counted as its
+       * packed action.
+       */
+      uint32_t max_transaction_inline_bytes;
+
 
       SYSLIB_SERIALIZE( blockchain_parameters,
                         (max_block_net_usage)(target_block_net_usage_pct)
@@ -198,7 +205,7 @@ namespace sysio {
 
                         (max_action_return_value_size)
                         (max_kv_key_size)(max_kv_value_size)(max_kv_secondary_key_size)
-                        (notify_cpu_stipend)
+                        (notify_cpu_stipend)(max_transaction_inline_bytes)
       )
    };
 
