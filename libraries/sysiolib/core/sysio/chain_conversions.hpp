@@ -42,8 +42,7 @@ namespace sysio {
     *
     *  Computes: keccak256("\x19Ethereum Signed Message:\n" + len_str + payload)
     *
-    *  This matches what MetaMask/wallets do when signing and what
-    *  assert_recover_key does internally for EM signatures.
+    *  This matches what MetaMask/wallets do when signing.
     *
     *  @ingroup crypto
     *  @param payload - raw bytes to wrap
@@ -87,14 +86,29 @@ namespace sysio {
    }
 
    /**
+    *  The hash an Ethereum key signs for a 32-byte digest in WIRE, as assert_recover_key checks it for EM signatures.
+    *
+    *  Computes: eip191_hash("WIRE message\n" + the digest as 64 lowercase hex characters)
+    *
+    *  @ingroup crypto
+    *  @param digest - the digest the wallet signed for
+    *  @return checksum256 - the hash to recover the signature over
+    */
+   inline sysio::checksum256 wire_message_hash(const sysio::checksum256& digest) {
+      const auto bytes = digest.extract_as_byte_array();
+      const std::string text = "WIRE message\n" + sysio::to_hex(bytes.data(), bytes.size());
+      return eip191_hash(text.data(), text.size());
+   }
+
+   /**
     *  Recover the uncompressed secp256k1 public key from a signature and digest.
     *
     *  Wraps the raw k1_recover intrinsic with sysio:: types.
-    *  For EM signatures (index 3), applies EIP-191 wrapping to match assert_recover_key behavior.
+    *  For EM signatures (index 3), recovers over wire_message_hash( digest ) to match assert_recover_key behavior.
     *
     *  @ingroup crypto
     *  @param sig - the signature (must be ecc_signature at variant index 0 or 3)
-    *  @param digest - the message digest (raw, before any EIP-191 wrapping)
+    *  @param digest - the message digest, without any wallet wrapping
     *  @return std::array<char, 65> - uncompressed public key [0x04 | X(32) | Y(32)]
     */
    inline std::array<char, 65> k1_recover_uncompressed(const sysio::signature& sig, const sysio::checksum256& digest) {
@@ -128,17 +142,9 @@ namespace sysio {
             check(false, "k1_recover_uncompressed: signature must be K1 (index 0) or EM (index 3)");
       }
 
-      // For EM signatures, apply EIP-191 wrapping to match assert_recover_key
-      auto raw_digest_bytes = digest.extract_as_byte_array();
-      std::array<uint8_t, 32> recover_digest;
-      if (is_em) {
-         auto eip191 = eip191_hash(
-            reinterpret_cast<const char*>(raw_digest_bytes.data()), raw_digest_bytes.size());
-         auto eip191_bytes = eip191.extract_as_byte_array();
-         std::memcpy(recover_digest.data(), eip191_bytes.data(), 32);
-      } else {
-         std::memcpy(recover_digest.data(), raw_digest_bytes.data(), 32);
-      }
+      // A K1 signature covers the digest itself.
+      const std::array<uint8_t, 32> recover_digest =
+         (is_em ? wire_message_hash(digest) : digest).extract_as_byte_array();
 
       std::array<char, 65> pub{};
       auto rc = sysio::k1_recover(

@@ -143,6 +143,9 @@ void ripemd160( const char* data, uint32_t length, char* hash, uint32_t hash_len
  *  @param pub - output buffer for the packed public key
  *  @param publen - size of `pub`, in bytes
  *  @return -1 if the signature is malformed or unrecoverable, otherwise the full size of the packed public key
+ *
+ *  @note An Ethereum (EM) or Solana (ED) signature covers the text "WIRE message", a line feed and the digest as 64
+ *  lowercase hex characters. This also holds for `assert_recover_key`.
  */
 __attribute__((sysio_wasm_import))
 int32_t recover_key( const char* digest, uint32_t digest_len, const char* sig, uint32_t siglen,

@@ -727,7 +727,7 @@ The C API headers carry the exact signatures; the changes from Antelope:
 | `set_proposed_producers` | Takes the packed `vector<producer_authority>` and returns nothing. The C++ wrapper takes `std::vector<producer_authority>` and returns `void`; the `producer_key` overload is gone (`sysio::to_producer_authorities` converts). |
 | `get_action` | `get_action(index, buffer, size)`: no type argument, since there are no context-free actions. Returns -1 for an index out of range. The C++ wrapper is `sysio::get_action(index)`. |
 | `sha1`, `sha256`, `sha512`, `ripemd160` and their `assert_` forms | Take the hash as a pointer and its length (20, 32, 64, 20). The C++ wrappers are unchanged. |
-| `recover_key`, `assert_recover_key` | Take the digest as a pointer and its length (32). `recover_key` returns -1 for a malformed or unrecoverable signature. |
+| `recover_key`, `assert_recover_key` | Take the digest as a pointer and its length (32). `recover_key` returns -1 for a malformed or unrecoverable signature. An Ethereum (EM) or Solana (ED) signature covers the text `WIRE message`, a line feed and the digest as 64 lowercase hex characters. |
 | `is_feature_activated`, `preactivate_feature` | Take the digest as a pointer and its length (32). |
 | `k1_recover` | Digest first: `k1_recover(digest, 32, sig, 65, pub, 65)`, in C and C++. |
 | `blake2_f`, `blake2b_256`, `bls_fp_mod` | Return nothing; a wrong size fails the action. |
