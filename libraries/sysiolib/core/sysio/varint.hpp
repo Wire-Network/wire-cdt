@@ -5,6 +5,7 @@
 #pragma once
 
 #include <cstdint>
+#include "check.hpp"
 
 namespace sysio {
    /**
@@ -22,8 +23,8 @@ namespace sysio {
       inline constexpr uint8_t continuation_bit = 0x80;
       /// Value bits carried by each encoded byte.
       inline constexpr uint8_t bits_per_byte = 7;
-      /// Width of an `unsigned_int`. Decoding ends once a byte has supplied bits at or beyond this width.
-      inline constexpr uint8_t unsigned_int_bits = 32;
+      /// Width of the encoded storage shared by signed_int and unsigned_int.
+      inline constexpr uint8_t value_bits = 32;
 
       /// Encoded size of a 32-bit `unsigned_int` value, in bytes. Usable in constant expressions, unlike
       /// `pack_size`.
@@ -242,10 +243,8 @@ namespace sysio {
        /**
         *  Deserialize an unsigned_int object
         *
-        *  Reads the value the way the node reads it: at most five bytes, so a value ends after its fifth byte
-        *  whatever that byte's continuation bit says, and bits beyond the 32nd are discarded. Any byte string
-        *  therefore decodes to the same value, and leaves the stream at the same position, in a contract as in
-        *  the node.
+        *  Like the node, reads at most five bytes and fails if the fifth byte has its
+        *  continuation bit set. Payload bits beyond the 32nd are discarded.
         *
         *  @param ds - The stream to read
         *  @param vi - The destination for deserialized value
@@ -260,7 +259,8 @@ namespace sysio {
             ds.get(b);
             v |= uint32_t(uint8_t(b) & detail::varint::payload_mask) << by;
             by += detail::varint::bits_per_byte;
-         } while( (uint8_t(b) & detail::varint::continuation_bit) && by < detail::varint::unsigned_int_bits );
+         } while( (uint8_t(b) & detail::varint::continuation_bit) && by < detail::varint::value_bits );
+         sysio::check(!(uint8_t(b) & detail::varint::continuation_bit), "unsigned_int is longer than five bytes");
          vi.value = v;
          return ds;
        }
@@ -473,7 +473,10 @@ namespace sysio {
        }
 
        /**
-        *  Deserialize an signed_int object
+        *  Deserialize a signed_int object
+        *
+        *  Like the node, reads at most five bytes and fails if the fifth byte has its
+        *  continuation bit set. Payload bits beyond the 32nd are discarded before Zig-Zag decoding.
         *
         *  @param ds - The stream to read
         *  @param vi - The destination for deserialized value
@@ -482,12 +485,13 @@ namespace sysio {
         */
        template<typename DataStream>
        friend DataStream& operator >> ( DataStream& ds, signed_int& vi ){
-         uint32_t v = 0; char b = 0; int by = 0;
+         uint32_t v = 0; char b = 0; uint8_t by = 0;
          do {
             ds.get(b);
-            v |= uint32_t(uint8_t(b) & 0x7f) << by;
-            by += 7;
-         } while( uint8_t(b) & 0x80 );
+            v |= uint32_t(uint8_t(b) & detail::varint::payload_mask) << by;
+            by += detail::varint::bits_per_byte;
+         } while( (uint8_t(b) & detail::varint::continuation_bit) && by < detail::varint::value_bits );
+         sysio::check(!(uint8_t(b) & detail::varint::continuation_bit), "signed_int is longer than five bytes");
          vi.value = (v>>1) ^ (~(v&1)+1ull);
          return ds;
        }
